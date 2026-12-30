@@ -1,0 +1,360 @@
+//! Small elements that several parts of the window share.
+
+use gpui_kit::{
+    App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window,
+    component::{
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        link::Link,
+        notification::{Notification, NotificationType},
+        scroll::Scrollbar,
+        spinner::Spinner,
+        v_flex,
+    },
+    div, px, relative,
+};
+
+use pumice_core::Source;
+
+use crate::{
+    assets::IconName,
+    theme::{BODY, CAPTION, TITLE, text_width},
+};
+
+/// The widest line of an explanation in the middle of a page.
+const EXPLANATION_WIDTH: f32 = 440.;
+/// The widest line of a text. About 90 letters are easy to read.
+const READING_WIDTH: f32 = 600.;
+const FACT_NAME_WIDTH: f32 = 88.;
+
+/// Shows text in the font for code.
+pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .font_family(cx.theme().mono_font_family.clone())
+        .child(text.into())
+}
+
+/// Shows secondary information.
+pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_size(CAPTION)
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+/// Shows an icon in the color of secondary information.
+pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
+    Icon::new(icon)
+        .small()
+        .text_color(cx.theme().muted_foreground)
+}
+
+/// Shows a short state, such as "Not running".
+pub fn badge(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .max_w_64()
+        .truncate()
+        .px_1p5()
+        .rounded_sm()
+        .border_1()
+        .border_color(color.opacity(0.4))
+        .bg(color.opacity(0.08))
+        .text_size(CAPTION)
+        .text_color(color)
+        .child(text.into())
+}
+
+/// Shows an explanation in the middle of a page without content.
+pub struct Placeholder {
+    icon: IconName,
+    title: SharedString,
+    explanation: Option<SharedString>,
+}
+
+impl Placeholder {
+    pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
+        Self {
+            icon,
+            title: title.into(),
+            explanation: None,
+        }
+    }
+
+    /// Explains why the page is empty, or what the user can do.
+    pub fn explanation(mut self, text: impl Into<SharedString>) -> Self {
+        self.explanation = Some(text.into());
+        self
+    }
+
+    pub fn render(self, cx: &App) -> Div {
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_6()
+            .child(
+                Icon::new(self.icon)
+                    .size_8()
+                    .text_color(cx.theme().muted_foreground.opacity(0.6)),
+            )
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(TITLE)
+                            .font_semibold()
+                            .text_center()
+                            .child(self.title),
+                    )
+                    .children(self.explanation.map(|text| {
+                        div()
+                            .max_w(px(EXPLANATION_WIDTH))
+                            .text_size(BODY)
+                            .line_height(relative(1.5))
+                            .text_center()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(text)
+                    })),
+            )
+    }
+}
+
+/// Shows that a page reads its content.
+pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
+    h_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .text_size(BODY)
+        .text_color(cx.theme().muted_foreground)
+        .child(Spinner::new().small())
+        .child(text.into())
+}
+
+/// Shows the title of a part of a page.
+pub fn heading(title: impl Into<SharedString>) -> Stateful<Div> {
+    let title = title.into();
+    div()
+        .id(title.clone())
+        .role(Role::Heading)
+        .text_size(BODY)
+        .font_semibold()
+        .child(title)
+}
+
+/// Shows a text that a user reads as a whole.
+pub fn paragraph(text: impl Into<SharedString>) -> Div {
+    div()
+        .max_w(text_width(READING_WIDTH))
+        .text_size(BODY)
+        .line_height(relative(1.5))
+        .child(text.into())
+}
+
+/// Returns the first line of a part that the user can open. The caller adds the
+/// other elements and the click handler.
+pub fn disclosure(id: impl Into<ElementId>, is_open: bool, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (hover, active) = (theme.list_hover, theme.muted);
+    let icon = if is_open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    h_flex()
+        .id(id)
+        .role(Role::Button)
+        .aria_expanded(is_open)
+        .focusable()
+        .tab_stop(true)
+        .w_full()
+        .min_h_8()
+        .gap_2()
+        .px_1()
+        .rounded(theme.radius)
+        .text_size(BODY)
+        .cursor_default()
+        .hover(|this| this.bg(hover))
+        .active(|this| this.bg(active))
+        .focus_visible(|this| this.bg(hover))
+        .child(quiet_icon(icon, cx).xsmall())
+}
+
+/// Shows names with their explanations in two columns.
+pub fn facts(
+    facts: impl IntoIterator<Item = (&'static str, SharedString)>,
+    cx: &App,
+) -> impl IntoElement {
+    let color = cx.theme().muted_foreground;
+    v_flex()
+        .gap_2()
+        .text_size(BODY)
+        .line_height(relative(1.5))
+        .children(facts.into_iter().map(|(name, text)| {
+            h_flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(text_width(FACT_NAME_WIDTH))
+                        .text_color(color)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(text_width(READING_WIDTH))
+                        .child(text),
+                )
+        }))
+}
+
+/// Shows the documents that prove a statement of Pumice.
+pub fn sources(sources: &'static [Source], cx: &App) -> impl IntoElement {
+    h_flex()
+        .items_start()
+        .gap_3()
+        .text_size(CAPTION)
+        .text_color(cx.theme().muted_foreground)
+        .child(
+            div()
+                .flex_none()
+                .w(text_width(FACT_NAME_WIDTH))
+                .child("Sources"),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .children(sources.iter().map(|source| {
+                    match source.url {
+                        Some(url) => Link::new(url)
+                            .href(url)
+                            .child(source.title)
+                            .into_any_element(),
+                        None => div().child(source.title).into_any_element(),
+                    }
+                })),
+        )
+}
+
+/// Shows commands as in a terminal, with a button that copies them.
+pub fn commands(id: impl Into<ElementId>, lines: &[String], cx: &App) -> impl IntoElement {
+    let text = lines.join("\n");
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap_2()
+        .pl_3()
+        .pr_1()
+        .py_1()
+        .rounded(theme.radius)
+        .bg(theme.muted)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .py_1()
+                .text_size(CAPTION)
+                .line_height(relative(1.5))
+                .children(lines.iter().map(|line| code(line.clone(), cx))),
+        )
+        .child(
+            icon_button(id, IconName::Copy, "Copy the command")
+                .on_click(move |_, window, cx| copy(text.clone(), "the command", window, cx)),
+        )
+}
+
+/// Warns that macOS shows its dialog for a password.
+pub fn administrator_note(cx: &App) -> Div {
+    h_flex()
+        .gap_1p5()
+        .child(quiet_icon(IconName::Lock, cx).xsmall())
+        .child(caption("macOS asks for an administrator", cx))
+}
+
+/// Shows an important state with its icon. The text must also name the state.
+pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) -> Div {
+    h_flex()
+        .flex_none()
+        .items_start()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(cx.theme().radius)
+        .bg(color.opacity(0.09))
+        .text_size(BODY)
+        .line_height(relative(1.5))
+        .child(
+            div()
+                .flex_none()
+                .pt_0p5()
+                .child(Icon::new(icon).small().text_color(color)),
+        )
+        .child(div().flex_1().min_w_0().child(content))
+}
+
+/// Returns an area that scrolls, with the bar at its edge. The caller adds the
+/// content. A handle can scroll to one of its children.
+pub fn scroll_area(
+    id: &'static str,
+    handle: &ScrollHandle,
+    content: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+) -> Div {
+    let area = div()
+        .id(id)
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(handle);
+    div()
+        .relative()
+        .size_full()
+        .min_h_0()
+        .child(content(area))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(Scrollbar::vertical(handle)),
+        )
+}
+
+/// Returns a button with only an icon. The tooltip and VoiceOver use `label`.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(Icon::new(icon))
+        .accessibility_label(label.clone())
+        .tooltip(label)
+}
+
+/// Copies a text, and confirms the copy.
+pub fn copy(text: impl Into<String>, name: &str, window: &mut Window, cx: &mut App) {
+    struct Copied;
+    cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+    window.push_notification(
+        Notification::new()
+            .id::<Copied>()
+            .with_type(NotificationType::Success)
+            .message(format!("Copied {name}")),
+        cx,
+    );
+}

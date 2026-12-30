@@ -1,0 +1,31 @@
+[package]
+name = "pumice_macos"
+description = "Runs the maintenance of Pumice on macOS and records it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Creates values for the tests and the pictures of the app without a scan.
+testing = []
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-foundation.workspace = true
+plist.workspace = true
+pumice_core.workspace = true
+raw-window-handle.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

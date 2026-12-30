@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Pumice</string>
+	<key>CFBundleExecutable</key>
+	<string>pumice</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.seijikohara.pumice</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Pumice</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>NSAppDataUsageDescription</key>
+	<string>Pumice measures the disk image of Docker Desktop, and never changes it.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Pumice measures files in the Desktop folder, and moves only the files that you select to the Trash.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Pumice measures files in the Documents folder, and moves only the files that you select to the Trash.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Pumice measures files in the Downloads folder, and moves only the files that you select to the Trash.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 The Pumice contributors</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>
