@@ -1,0 +1,33 @@
+[package]
+name = "pumice"
+description = "A maintenance utility for Macs that explains each step before it runs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Adds an invented Mac for the tests and the pictures.
+testing = ["pumice_macos/testing"]
+
+[dependencies]
+env_logger.workspace = true
+futures-channel.workspace = true
+gpui-kit.workspace = true
+jiff.workspace = true
+log.workspace = true
+pumice_core.workspace = true
+pumice_macos.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+image.workspace = true
+pumice = { path = ".", features = ["testing"] }
