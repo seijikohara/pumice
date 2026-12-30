@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- A porous stone floats on water. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#7CC4C1"/>
+  <defs>
+    <clipPath id="shape"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+  <path d="M276 660L256 540L306 424L438 372L520 296L668 318L716 408L786 476L766 660Z" fill="#E9E6E0" stroke="#E9E6E0" stroke-width="48" stroke-linejoin="round"/>
+  <g fill="#B4AEA4">
+    <ellipse cx="420" cy="398" rx="46" ry="34" transform="rotate(-18 420 398)"/>
+    <ellipse cx="560" cy="356" rx="30" ry="24"/>
+    <ellipse cx="664" cy="440" rx="42" ry="32" transform="rotate(20 664 440)"/>
+    <ellipse cx="516" cy="486" rx="56" ry="40" transform="rotate(8 516 486)"/>
+    <ellipse cx="356" cy="520" rx="30" ry="24"/>
+    <ellipse cx="632" cy="566" rx="28" ry="20"/>
+    <circle cx="486" cy="330" r="13"/>
+    <circle cx="614" cy="500" r="13"/>
+    <circle cx="432" cy="570" r="16"/>
+    <circle cx="722" cy="530" r="14"/>
+    <circle cx="336" cy="440" r="13"/>
+  </g>
+  <g clip-path="url(#shape)">
+    <path d="M60 640C150 606 240 606 330 640S510 674 600 640S780 606 870 640S1000 660 1000 640V960H60Z" fill="#1E7C86"/>
+    <path d="M60 760C150 726 240 726 330 760S510 794 600 760S780 726 870 760S1000 780 1000 760V960H60Z" fill="#176670"/>
+  </g>
+</svg>

@@ -1,0 +1,737 @@
+//! Tests of the window with an invented Mac.
+
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
+use futures_channel::mpsc;
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Context, ElementId, Entity, ScrollDelta, TestAppContext,
+    base::Root, component::WindowExt as _, point, px, size, test::TestWindowExt as _,
+};
+use pumice_core::{Action, Level, SettingId, StartupState, TaskId, Value};
+
+use super::Shell;
+use crate::{
+    actions,
+    model::{Destination, Job, Model, ModelEvent, Page, RunState},
+    settings::{Settings, Values},
+    testing::InventedMac,
+    theme,
+};
+
+/// The window of the app.
+struct TestApp<'a> {
+    cx: &'a mut TestAppContext,
+    window: AnyWindowHandle,
+    shell: Entity<Shell>,
+    mac: Arc<InventedMac>,
+}
+
+impl<'a> TestApp<'a> {
+    fn new(cx: &'a mut TestAppContext) -> Self {
+        Self::with(InventedMac::default(), cx)
+    }
+
+    fn with(mac: InventedMac, cx: &'a mut TestAppContext) -> Self {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::init(cx);
+            Settings::temporary(Values::default(), cx);
+            actions::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mac = Arc::new(mac);
+        let mut shell = None;
+        let window = cx.open_window(size(px(1_280.), px(800.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(mac.clone(), window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        cx.run_until_parked();
+        Self {
+            cx,
+            window: window.into(),
+            shell: shell.unwrap(),
+            mac,
+        }
+    }
+
+    fn press(&mut self, key: &str) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.press(key, cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    fn input(&mut self, text: &str) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.input(text, cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    fn click(&mut self, id: impl Into<ElementId>) {
+        self.cx
+            .update_window(self.window, |_, window, cx| window.click(id, cx))
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    fn scroll(&mut self, id: impl Into<ElementId>, distance: f32) {
+        let delta = ScrollDelta::Pixels(point(px(0.), px(distance)));
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.scroll(id, delta, cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    /// Waits until a closed dialog has returned the focus.
+    fn wait_for_dialog(&mut self) {
+        self.has("window");
+        self.cx.executor().advance_clock(Duration::from_secs(1));
+        self.cx.run_until_parked();
+    }
+
+    fn has(&mut self, id: impl Into<ElementId>) -> bool {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(id).is_some()
+            })
+            .unwrap()
+    }
+
+    fn show(&mut self, destination: Destination) {
+        let shell = self.shell.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.show(destination, window, cx));
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    fn page(&self) -> Page {
+        self.shell.read_with(self.cx, |shell, _| shell.page())
+    }
+
+    fn read<T>(&self, read: impl FnOnce(&Model) -> T) -> T {
+        self.shell
+            .read_with(self.cx, |shell, cx| read(shell.model().read(cx)))
+    }
+
+    /// Collects the titles of the failures from now on.
+    fn failures(&mut self) -> Rc<RefCell<Vec<String>>> {
+        let failures = Rc::new(RefCell::new(Vec::new()));
+        let model = self
+            .shell
+            .read_with(self.cx, |shell, _| shell.model().clone());
+        let titles = failures.clone();
+        self.cx.update(|cx| {
+            cx.subscribe(&model, move |_, event, _| {
+                if let ModelEvent::Failed { title, .. } = event {
+                    titles.borrow_mut().push(title.to_string());
+                }
+            })
+            .detach();
+        });
+        failures
+    }
+
+    fn model(&mut self, act: impl FnOnce(&mut Model, &mut Context<Model>)) {
+        let model = self
+            .shell
+            .read_with(self.cx, |shell, _| shell.model().clone());
+        model.update(self.cx, act);
+        self.cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn the_keys_show_the_pages(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    assert_eq!(app.page(), Page::Health);
+    for (key, page) in (1..).zip(Page::ALL) {
+        app.press(&format!("cmd-{key}"));
+        assert_eq!(app.page(), page);
+    }
+}
+
+#[gpui_kit::test]
+fn the_most_urgent_check_is_the_first(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.read(|model| {
+        let health = model.health().value().unwrap();
+        assert_eq!(health.urgent(), 2);
+        let levels: Vec<Level> = health.checks.iter().map(|check| check.level).collect();
+        assert!(levels.is_sorted_by(|a, b| a >= b));
+    });
+    app.click("step-Disk space");
+    assert_eq!(app.page(), Page::DiskSpace);
+}
+
+#[gpui_kit::test]
+fn a_hidden_value_stays_visible_as_a_check(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.mac.hide_values();
+    app.press("cmd-r");
+    app.read(|model| {
+        let health = model.health().value().unwrap();
+        assert_eq!(health.urgent(), 0);
+        let unknown = health.checks.iter();
+        let unknown = unknown.filter(|check| check.level == Level::Unknown);
+        assert_eq!(unknown.count(), 2);
+    });
+    // The missing permission has a step.
+    assert!(app.has("step-Last backup"));
+}
+
+#[gpui_kit::test]
+fn a_task_runs_only_after_the_button(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Symptom("icon"));
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("run");
+    assert_eq!(app.mac.calls(), ["run Restart the Finder"]);
+    app.read(|model| {
+        let run = model.run(Job::Task(TaskId::RestartFinder)).unwrap();
+        assert_eq!(run.state, RunState::Done);
+    });
+
+    app.click("next-step");
+    app.click("run");
+    assert_eq!(app.mac.calls().last().unwrap(), "run Restart the Dock");
+    app.click("solved");
+    assert!(!app.has("solved"));
+}
+
+#[gpui_kit::test]
+fn a_task_that_deletes_data_asks_first(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Task(TaskId::ResetFontDatabases));
+    app.click("run");
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    // The Return key cancels an operation without a way back.
+    app.press("enter");
+    assert!(!app.has("perform"));
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("run");
+    app.click("perform");
+    assert_eq!(app.mac.calls(), ["run Reset the font databases"]);
+}
+
+#[gpui_kit::test]
+fn the_search_reads_the_explanations(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-2");
+    app.press("cmd-f");
+    // Only the purpose of a task contains the name of the program.
+    app.input("coreaudiod");
+    app.press("enter");
+    app.click("run");
+    assert_eq!(app.mac.calls(), ["run Restart the audio system"]);
+}
+
+#[gpui_kit::test]
+fn a_failure_has_a_reason(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.mac
+        .fail("No matching processes belonging to you were found");
+    app.show(Destination::Task(TaskId::RestartDock));
+    app.click("run");
+    app.read(|model| {
+        let run = model.run(Job::Task(TaskId::RestartDock)).unwrap();
+        let RunState::Failed(reason) = &run.state else {
+            panic!("the task did not fail");
+        };
+        assert!(reason.contains("No matching processes"), "{reason}");
+    });
+}
+
+#[gpui_kit::test]
+fn a_damaged_file_moves_after_a_confirmation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Symptom("app-settings"));
+    app.click("search-preferences");
+    app.click(("trash-preferences", 0_usize));
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("perform");
+    assert_eq!(
+        app.mac.calls(),
+        ["trash com.example.sketchbook.plist", "sound"]
+    );
+    assert!(!app.has(("trash-preferences", 0_usize)));
+}
+
+#[gpui_kit::test]
+fn the_palette_finds_a_symptom(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-k");
+    app.input("printer");
+    app.press("enter");
+    assert_eq!(app.page(), Page::Symptoms);
+    app.click("run");
+    assert_eq!(app.mac.calls(), ["run Show the print jobs"]);
+}
+
+#[gpui_kit::test]
+fn the_text_size_has_keys(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let size = |app: &TestApp| app.cx.read(|cx| Settings::get(cx).text_size);
+    let original = size(&app);
+    app.press("cmd-=");
+    assert!(size(&app) > original);
+    app.press("cmd-0");
+    assert_eq!(size(&app), original);
+}
+
+#[gpui_kit::test]
+fn the_history_disappears_after_a_confirmation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-,");
+    app.click("clear-history");
+    assert!(app.read(|model| !model.history().value().unwrap().entries.is_empty()));
+    app.click("perform");
+    assert_eq!(app.mac.calls(), ["clear"]);
+    assert!(app.read(|model| model.history().value().unwrap().entries.is_empty()));
+    app.model(|model, cx| model.refresh(Page::History, cx));
+    assert!(app.read(|model| model.history().value().unwrap().entries.is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_measurement_starts_with_the_button(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    assert!(app.read(|model| model.disk().reports().is_empty()));
+    app.click("measure");
+    app.read(|model| {
+        let disk = model.disk();
+        assert!(disk.report("npm").is_some());
+        // A protected folder needs the selection of the user.
+        assert!(disk.report("device-backups").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn the_selected_items_move_after_a_confirmation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    app.click("measure");
+    let total = app.read(|model| model.disk().total());
+    app.click("select-npm");
+    app.press("shift-cmd-backspace");
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("perform");
+    assert_eq!(app.mac.calls(), ["trash _cacache", "sound"]);
+    app.read(|model| {
+        let disk = model.disk();
+        let moved = disk.moved().unwrap();
+        assert_eq!(moved.count, 1);
+        assert_eq!(disk.total(), total - moved.size);
+        assert!(disk.selection().is_empty());
+    });
+    app.click("open-trash");
+    assert!(app.has("open-trash"));
+}
+
+#[gpui_kit::test]
+fn a_canceled_confirmation_moves_nothing(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    app.click("measure");
+    app.click("select-npm");
+    app.click("move-to-trash");
+    assert!(app.has("perform"));
+    app.press("escape");
+    assert!(!app.has("perform"));
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    assert_eq!(app.read(|model| model.disk().selection().len()), 1);
+    app.click("clear-selection");
+    assert!(app.read(|model| model.disk().selection().is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_tool_cleans_its_own_folder(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    app.click("measure");
+    // The Trash does not receive this data, so nothing selects it.
+    assert!(!app.has("select-pnpm-store"));
+    let shell = app.shell.clone();
+    shell.update(app.cx, |shell, cx| shell.reveal("pnpm-store", cx));
+    // The Return key cancels an operation without a way back.
+    app.click("clean-pnpm-store");
+    app.press("enter");
+    assert!(!app.has("perform"));
+    app.click("clean-pnpm-store");
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("perform");
+    assert_eq!(app.mac.calls(), ["clean pnpm-store"]);
+}
+
+#[gpui_kit::test]
+fn a_new_measurement_keeps_the_protected_folders(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    app.click("measure");
+    let trash = pumice_core::location("trash").unwrap();
+    app.model(|model, cx| model.measure(vec![trash], cx));
+    let has = |app: &TestApp, id| app.read(|model| model.disk().report(id).is_some());
+    for (is_button, step) in [(true, "measure-again"), (false, "cmd-r")] {
+        if is_button {
+            app.click(step);
+        } else {
+            app.press(step);
+        }
+        assert!(has(&app, "trash"), "{step}");
+        assert!(!has(&app, "device-backups"), "{step}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_refused_search_has_a_reason(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    let library = std::env::home_dir().unwrap().join("Library");
+    app.model(|model, cx| model.find_large_files(vec![library], 1, cx));
+    app.read(|model| {
+        let disk = model.disk();
+        let reason = disk.search_failure(&pumice_core::LARGE_FILES).unwrap();
+        assert!(reason.contains("Library folder"), "{reason}");
+        assert_eq!(disk.search_failure(&pumice_core::CARGO_TARGETS), None);
+        assert!(disk.reports().is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn a_search_finds_the_files_from_the_selected_size(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    // The buttons can be below the visible part of the page.
+    app.scroll("measure", -1_000.);
+    app.click("search-files");
+    let count = |app: &TestApp| {
+        app.read(|model| {
+            model
+                .disk()
+                .report("large-files")
+                .map(|report| report.items.len())
+        })
+    };
+    assert_eq!(count(&app), Some(2));
+    assert!(!app.has("measure"));
+}
+
+/// Returns the present value of a setting.
+fn value(app: &TestApp, id: SettingId) -> Option<Value> {
+    app.read(|model| {
+        let settings = model.settings().value().unwrap();
+        let state = settings.iter().find(|state| state.setting.id == id);
+        state.unwrap().value.clone()
+    })
+}
+
+#[gpui_kit::test]
+fn a_switch_changes_a_setting_and_offers_the_restart(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::HiddenSettings));
+    assert!(!app.has("reload-QuitMenuItem"));
+    app.click("value-QuitMenuItem");
+    assert_eq!(
+        value(&app, SettingId::FinderQuitCommand),
+        Some(Value::Boolean(true))
+    );
+    assert_eq!(app.mac.calls(), ["change QuitMenuItem"]);
+    app.click("reload-QuitMenuItem");
+    assert_eq!(app.mac.calls().last().unwrap(), "run Restart the Finder");
+    assert!(!app.has("reload-QuitMenuItem"));
+
+    // The standard needs no value, so Pumice removes its own one.
+    app.click("value-QuitMenuItem");
+    assert_eq!(value(&app, SettingId::FinderQuitCommand), None);
+    assert!(!app.has("reset-QuitMenuItem"));
+}
+
+#[gpui_kit::test]
+fn a_menu_offers_the_values(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Setting(SettingId::DockDelay));
+    app.click("value-autohide-delay");
+    // The menu starts with the standard.
+    app.click(2_usize);
+    assert_eq!(value(&app, SettingId::DockDelay), Some(Value::Real(0.5)));
+    app.click("reset-autohide-delay");
+    assert_eq!(value(&app, SettingId::DockDelay), None);
+    assert_eq!(
+        app.mac.calls(),
+        ["change autohide-delay", "restore autohide-delay"]
+    );
+}
+
+#[gpui_kit::test]
+fn an_organization_locks_a_setting(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Setting(SettingId::SaveToICloud));
+    app.click("value-NSDocumentSaveNewDocumentsToCloud");
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn the_reset_returns_all_settings_after_a_confirmation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::HiddenSettings));
+    assert_eq!(app.read(Model::changed_settings), 3);
+    app.click("reset-all");
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("perform");
+    assert_eq!(app.read(Model::changed_settings), 0);
+    // The value of another app stays.
+    assert_eq!(value(&app, SettingId::KeyRepeat), Some(Value::Integer(1)));
+}
+
+#[gpui_kit::test]
+fn the_search_hides_the_other_settings(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-4");
+    app.press("cmd-f");
+    app.input("CreateDesktop");
+    assert!(app.has("value-CreateDesktop"));
+    assert!(!app.has("value-AppleShowAllFiles"));
+    app.show(Destination::Setting(SettingId::ShowHiddenFiles));
+    assert!(app.has("value-AppleShowAllFiles"));
+}
+
+/// Returns the state of a startup item.
+fn startup_state(app: &TestApp, title: &str) -> StartupState {
+    app.read(|model| {
+        let report = model.startup_items().value().unwrap();
+        let item = report.items.iter().find(|item| item.title == title);
+        item.unwrap().state
+    })
+}
+
+#[gpui_kit::test]
+fn the_keys_stop_an_agent_after_a_confirmation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-5");
+    // The broken item and the login items are above the agents.
+    for _ in 0..4 {
+        app.press("down");
+    }
+    app.press("space");
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("perform");
+    assert_eq!(app.mac.calls(), ["Stop com.example.mina.notes-backup"]);
+    assert_eq!(startup_state(&app, "notes-backup"), StartupState::Disabled);
+
+    app.wait_for_dialog();
+    app.press("cmd-6");
+    let id = app.read(|model| model.history().value().unwrap().entries[0].id);
+    app.click(("undo", id));
+    app.click("perform");
+    assert_ne!(startup_state(&app, "notes-backup"), StartupState::Disabled);
+}
+
+#[gpui_kit::test]
+fn only_the_agents_of_the_user_have_a_switch(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::StartupItems));
+    let switches = (0..12_usize)
+        .filter(|index| app.has(("startup-switch", *index)))
+        .count();
+    assert_eq!(switches, 3);
+    // The first item is broken, so macOS tries to start it at each login. Pumice can
+    // stop it, but not start it again.
+    app.press("space");
+    app.click("perform");
+    assert_eq!(
+        startup_state(&app, "SketchbookHelper"),
+        StartupState::Disabled
+    );
+    app.wait_for_dialog();
+    app.press("space");
+    assert!(!app.has("perform"));
+    app.press("down");
+    app.click("login-items-settings");
+    assert_eq!(app.mac.calls(), ["Stop com.example.sketchbook.helper"]);
+}
+
+#[gpui_kit::test]
+fn an_item_of_a_move_returns_alone(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-6");
+    // The rows of the first two entries and one Undo button are above the move.
+    for _ in 0..4 {
+        app.press("tab");
+    }
+    app.press("space");
+    // The third item is already at its original place.
+    assert!(app.has("undo-3-0"));
+    assert!(!app.has("undo-3-2"));
+    app.click("undo-3-1");
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("perform");
+    assert_eq!(app.mac.calls(), ["undo 3, item 1"]);
+    app.wait_for_dialog();
+    assert!(app.has("undo-3-0"));
+    assert!(!app.has("undo-3-1"));
+    app.click(("undo", 3_u64));
+    app.click("perform");
+    assert!(!app.has(("undo", 3_u64)));
+}
+
+#[gpui_kit::test]
+fn a_damaged_history_is_visible(cx: &mut TestAppContext) {
+    let mac = InventedMac::new_installation();
+    mac.damage_history();
+    let mut app = TestApp::with(mac, cx);
+    app.show(Destination::Page(Page::History));
+    assert!(app.has("reveal-damaged-history"));
+}
+
+#[gpui_kit::test]
+fn a_change_without_a_record_is_not_a_failure(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.mac.close_history();
+    app.show(Destination::Task(TaskId::RestartDock));
+    app.click("run");
+    app.read(|model| {
+        let run = model.run(Job::Task(TaskId::RestartDock)).unwrap();
+        assert_eq!(run.state, RunState::Done);
+    });
+}
+
+#[gpui_kit::test]
+fn a_reset_without_a_record_is_not_a_failure(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.mac.close_history();
+    let failures = app.failures();
+    app.show(Destination::Page(Page::HiddenSettings));
+    app.click("reset-all");
+    app.click("perform");
+    assert_eq!(*failures.borrow(), ["The history is not complete"]);
+}
+
+#[gpui_kit::test]
+fn undo_returns_a_setting(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::History));
+    let entries = app.read(|model| model.history().value().unwrap().entries.clone());
+    let undone = entries
+        .iter()
+        .find(|entry| matches!(entry.action, Action::Setting { .. }))
+        .unwrap();
+    for entry in &entries {
+        assert_eq!(app.has(("undo", entry.id)), entry.can_undo());
+    }
+    app.click(("undo", undone.id));
+    assert_eq!(app.mac.calls(), Vec::<String>::new());
+    app.click("perform");
+    assert_eq!(app.mac.calls(), [format!("undo {}", undone.id)]);
+    assert_eq!(value(&app, SettingId::ScreenshotFormat), None);
+    assert!(!app.has(("undo", undone.id)));
+}
+
+#[gpui_kit::test]
+fn a_new_mac_has_empty_pages(cx: &mut TestAppContext) {
+    let mut app = TestApp::with(InventedMac::new_installation(), cx);
+    for page in Page::ALL {
+        app.show(Destination::Page(page));
+        app.has("window");
+    }
+    assert_eq!(app.read(Model::changed_settings), 0);
+    app.show(Destination::Page(Page::HiddenSettings));
+    app.click("reset-all");
+    assert!(!app.has("perform"));
+}
+
+#[gpui_kit::test]
+fn the_keys_work_after_the_focused_button_disappears(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-6");
+    // The first entry is a row with an Undo button.
+    app.press("tab");
+    app.press("tab");
+    app.press("space");
+    app.press("enter");
+    assert_eq!(app.mac.calls(), ["undo 5"]);
+    app.wait_for_dialog();
+    assert!(!app.has(("undo", 5_u64)));
+    app.press("cmd-1");
+    assert_eq!(app.page(), Page::Health);
+}
+
+/// Starts a task and asks for the end of the app before the end of the task. Returns
+/// whether the window is open after each of the requests.
+fn close_during_a_task(app: &mut TestApp, requests: usize) -> Vec<bool> {
+    let shell = app.shell.clone();
+    let model = shell.read_with(app.cx, |shell, _| shell.model().clone());
+    let window = app.window;
+    model.update(app.cx, |model, cx| {
+        model.start(Job::Task(TaskId::RestartFinder), cx);
+    });
+    let mut close = || {
+        app.cx
+            .update_window(window, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.close(window, cx));
+            })
+            .unwrap();
+        app.cx.windows().contains(&window)
+    };
+    (0..requests).map(|_| close()).collect()
+}
+
+#[gpui_kit::test]
+fn the_window_closes_after_the_running_operation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-,");
+    let has_dialog = |app: &mut TestApp| {
+        app.cx
+            .update_window(app.window, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    };
+    assert!(has_dialog(&mut app));
+    assert_eq!(close_during_a_task(&mut app, 1), [true]);
+    // The dialog would hide the message about the operation.
+    assert!(!has_dialog(&mut app));
+    app.cx.run_until_parked();
+    assert_eq!(app.mac.calls(), ["run Restart the Finder"]);
+    assert!(app.cx.windows().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_second_request_does_not_wait(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    assert_eq!(close_during_a_task(&mut app, 2), [true, false]);
+}
+
+#[gpui_kit::test]
+fn a_request_of_macos_closes_the_window(cx: &mut TestAppContext) {
+    let app = TestApp::new(cx);
+    let (sender, requests) = mpsc::unbounded();
+    let (window, shell) = (app.window, app.shell.clone());
+    app.cx
+        .spawn(async move |mut cx| {
+            crate::close_on_request(requests, window, &shell, &mut cx).await;
+        })
+        .detach();
+    app.cx.run_until_parked();
+    assert_eq!(app.cx.windows(), [window]);
+    sender.unbounded_send(()).unwrap();
+    app.cx.run_until_parked();
+    assert!(app.cx.windows().is_empty());
+}
+
+/// The library registers the class. A new version can remove it or answer itself.
+#[test]
+fn macos_asks_the_app_before_the_end() {
+    assert!(pumice_macos::wait_before_quit(|| false, || {}));
+}
