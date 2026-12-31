@@ -1,13 +1,13 @@
 //! Changes the hidden settings, and returns them to their earlier values.
 
-use std::{thread, time::Duration};
+use std::{env, fs, path::PathBuf};
 
-use pumice_core::{Kind, Reload, SETTINGS, Setting, Value};
+use pumice_core::{Host, Kind, Reload, SETTINGS, Setting, Value};
 use pumice_macos::Engine;
 
 use crate::{
     Effect, Finding, TemporaryMac,
-    process::{processes, run, wait_for_start},
+    process::{processes, run, wait_for_start, wait_until},
     tasks,
 };
 
@@ -15,8 +15,8 @@ use crate::{
 const EXAMPLE_APP: &str = "TextEdit";
 /// The service that keeps the values in the memory. macOS starts it at the next use.
 const SETTINGS_SERVICE: &str = "cfprefsd";
-/// macOS writes a changed domain to the disk after this time at the latest.
-const WRITE_DELAY: Duration = Duration::from_secs(2);
+/// The domain of the settings that all apps read, and the name of its file.
+const GLOBAL: (&str, &str) = ("NSGlobalDomain", ".GlobalPreferences");
 const KILLALL: &str = "/usr/bin/killall";
 
 /// Changes and restores each setting of the catalog.
@@ -87,21 +87,85 @@ fn restore(
     engine
         .restore_setting(setting.id)
         .map_err(|error| error.to_string())?;
-    expect(engine, setting, original.as_ref())
+    expect(engine, setting, original.as_ref())?;
+    // The next step ends the service, and must not lose the restoration.
+    expect_on_disk(setting, original.as_ref())
 }
 
 /// Checks that macOS has the value.
 fn expect(engine: &Engine, setting: &Setting, value: Option<&Value>) -> Result<(), String> {
     let present = read(engine, setting)?;
-    let is_same = match (&present, value) {
-        (Some(present), Some(value)) => present.is_equivalent(value),
-        (present, value) => present.as_ref() == value,
-    };
-    if is_same {
+    if is_same(present.as_ref(), value) {
         Ok(())
     } else {
         Err(format!("macOS has {present:?} instead of {value:?}"))
     }
+}
+
+fn is_same(present: Option<&Value>, value: Option<&Value>) -> bool {
+    match (present, value) {
+        (Some(present), Some(value)) => present.is_equivalent(value),
+        (present, value) => present == value,
+    }
+}
+
+/// Waits until the file of the domain has the value. The settings service answers from
+/// its memory, and writes the file some seconds later.
+fn expect_on_disk(setting: &Setting, value: Option<&Value>) -> Result<(), String> {
+    let present = wait_until(
+        || stored(setting),
+        |present| is_same(present.as_ref(), value),
+    )?;
+    if is_same(present.as_ref(), value) {
+        Ok(())
+    } else {
+        Err(format!("The file has {present:?} instead of {value:?}"))
+    }
+}
+
+/// Returns the value in the file of the domain. A domain without values can have no
+/// file.
+fn stored(setting: &Setting) -> Result<Option<Value>, String> {
+    let Some(file) = file(setting)? else {
+        return Ok(None);
+    };
+    let content: plist::Dictionary =
+        plist::from_file(&file).map_err(|error| format!("{}: {error}", file.display()))?;
+    Ok(content.get(setting.key).map(Value::from))
+}
+
+/// Finds the file in which macOS keeps the domain.
+fn file(setting: &Setting) -> Result<Option<PathBuf>, String> {
+    let home = env::home_dir().ok_or("The user has no home folder")?;
+    let folder = home.join("Library/Preferences");
+    let folder = match setting.host {
+        Host::Any => folder,
+        Host::Current => folder.join("ByHost"),
+    };
+    let entries = fs::read_dir(&folder).map_err(|error| error.to_string())?;
+    let files = entries.filter_map(|entry| Some(entry.ok()?.path()));
+    Ok(files.into_iter().find(|file| {
+        let name = file.file_name().and_then(|name| name.to_str());
+        name.is_some_and(|name| is_file_of(setting, name))
+    }))
+}
+
+/// Returns whether a file has the name of the domain. The name of a file for one Mac
+/// also contains the number of the Mac.
+fn is_file_of(setting: &Setting, name: &str) -> bool {
+    let (global, global_file) = GLOBAL;
+    let domain = if setting.domain == global {
+        global_file
+    } else {
+        setting.domain
+    };
+    let number = name
+        .strip_prefix(domain)
+        .and_then(|rest| rest.strip_suffix(".plist"));
+    number.is_some_and(|number| match setting.host {
+        Host::Any => number.is_empty(),
+        Host::Current => number.starts_with('.') && !number[1..].contains('.'),
+    })
 }
 
 /// Restarts the reader of the setting, and checks that the value stays.
@@ -124,7 +188,7 @@ fn survival(
         // the stored value.
         Reload::LogOut | Reload::Nothing => "The settings service only",
     };
-    if let Err(reason) = restart_service() {
+    if let Err(reason) = expect_on_disk(setting, value).and_then(|()| restart_service()) {
         return Effect::Missing(reason);
     }
     match expect(engine, setting, value) {
@@ -154,13 +218,14 @@ fn reopen_app() -> Result<(), String> {
 /// Ends the settings service of the user. The next reader gets the value from the
 /// disk.
 fn restart_service() -> Result<(), String> {
-    thread::sleep(WRITE_DELAY);
     let user = run("/usr/bin/id", &["-un"])?;
     run(KILLALL, &["-u", user.trim(), SETTINGS_SERVICE]).map(drop)
 }
 
 #[cfg(test)]
 mod tests {
+    use pumice_core::SettingId;
+
     use super::*;
 
     #[test]
@@ -172,6 +237,23 @@ mod tests {
             let standard = setting.default_value.map(Value::from);
             assert_ne!(values.last(), standard.as_ref(), "{}", setting.title);
         }
+    }
+
+    #[test]
+    fn each_domain_has_its_own_file() {
+        let of = |id: SettingId, name| is_file_of(id.setting(), name);
+        let finder = SettingId::ShowHiddenFiles;
+        assert!(of(finder, "com.apple.finder.plist"));
+        assert!(!of(finder, "com.apple.finder.0A1B.plist"));
+        assert!(!of(finder, "com.apple.finder.SyncExtensions.plist"));
+        assert!(!of(finder, "com.apple.finder.plist.lockfile"));
+        assert!(of(SettingId::KeyRepeat, ".GlobalPreferences.plist"));
+        assert!(!of(SettingId::KeyRepeat, ".GlobalPreferences_m.plist"));
+        // The setting applies to one Mac only.
+        let spacing = SettingId::MenuBarSpacing;
+        assert!(of(spacing, ".GlobalPreferences.0A1B-2C3D.plist"));
+        assert!(!of(spacing, ".GlobalPreferences.plist"));
+        assert!(!of(spacing, ".GlobalPreferences.other.0A1B.plist"));
     }
 
     #[test]

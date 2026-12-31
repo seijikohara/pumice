@@ -14,6 +14,8 @@ use crate::{
 const PRINTER: &str = "PumiceCheck";
 /// No program answers at the address, so the job stays in the queue.
 const PRINTER_ADDRESS: &str = "socket://127.0.0.1:9";
+/// The generic printer that macOS contains. macOS 26 refuses a queue without a model.
+const PRINTER_MODEL: &str = "drv:///sample.drv/generic.ppd";
 /// A file that each Mac has.
 const PRINTED_FILE: &str = "/etc/hosts";
 /// The part of the name of each local snapshot.
@@ -34,6 +36,11 @@ const INDEX_FILE: &str = "store.db";
 const IS_INDEXED: &str = "Indexing enabled";
 const TIME_MACHINE: &str = "/usr/bin/tmutil";
 const FONTS: &str = "/usr/bin/atsutil";
+const KILLALL: &str = "/usr/bin/killall";
+/// The service of Launch Services. macOS starts it at the next use.
+const APP_SERVICE: &str = "lsd";
+/// The end of the name of the Launch Services database.
+const APP_DATABASE: &str = ".csstore";
 
 /// The tasks that can stay without a proof on the Mac of GitHub, and the reasons.
 /// Every other task without a proof is a failure.
@@ -179,24 +186,79 @@ fn restart(names: &'static [&'static str]) -> Reading {
     })
 }
 
-/// Counts the entries of the database. The task uses the same tool.
+/// Looks for the database, and lets macOS create it again. No program can read the
+/// folder of the database, but the service shows which file it uses.
 fn launch_services(id: TaskId) -> Reading {
     let tool = id.task().commands[0].program;
-    let count = move || {
-        let content = run(tool, &["-dump"])?;
-        let paths = content.lines().filter(|line| line.starts_with("path:"));
-        Ok::<_, String>(paths.count())
-    };
-    let before = count();
-    Box::new(move |_| match (before, count()) {
-        (Ok(before), Ok(after)) if after < before => Effect::Confirmed(format!(
-            "The database has {after} paths instead of {before}"
-        )),
-        (Ok(before), Ok(after)) => Effect::Unclear(format!(
-            "The database had {before} paths before and {after} paths after the task"
-        )),
-        (Err(reason), _) | (_, Err(reason)) => Effect::Unclear(reason),
+    let before = database_files();
+    Box::new(move |_| {
+        // A restart of the service has the effect of a restart of the Mac. The option
+        // `-seed` asks the new service for the apps.
+        let user = run("/usr/bin/id", &["-un"]);
+        let after = user
+            .and_then(|user| run(KILLALL, &["-u", user.trim(), APP_SERVICE]))
+            .and_then(|_| run(tool, &["-seed"]))
+            .and_then(|_| wait_until(database_files, |files| !files.is_empty()));
+        let apps = run(tool, &["-dump"]).map(|content| registered_apps(&content));
+        database_effect(before, after, apps)
     })
+}
+
+/// Returns the numbers of the databases that the service of the user has open. APFS
+/// gives a number only once.
+fn database_files() -> Result<Vec<String>, String> {
+    // `lsof` reports a failure if one of the selected services has no such file.
+    let user = run("/usr/bin/id", &["-un"])?;
+    let arguments = ["-a", "-c", APP_SERVICE, "-u", user.trim(), "-F", "in"];
+    run("/usr/sbin/lsof", &arguments).map(|output| numbers_of_databases(&output))
+}
+
+/// Reads the output of `lsof -F in`. The line `i` with the number of a file comes
+/// before the line `n` with its name.
+fn numbers_of_databases(output: &str) -> Vec<String> {
+    let mut number = None;
+    let mut numbers = Vec::new();
+    for line in output.lines() {
+        match line.split_at_checked(1) {
+            Some(("f" | "p", _)) => number = None,
+            Some(("i", text)) => number = Some(text.to_owned()),
+            Some(("n", name)) if name.ends_with(APP_DATABASE) => numbers.extend(number.take()),
+            _ => {}
+        }
+    }
+    numbers.sort();
+    numbers.dedup();
+    numbers
+}
+
+/// Counts the apps in the content of the database.
+fn registered_apps(content: &str) -> usize {
+    let paths = content.lines().filter(|line| line.starts_with("path:"));
+    paths.count()
+}
+
+/// Compares the databases before and after the task.
+fn database_effect(
+    before: Result<Vec<String>, String>,
+    after: Result<Vec<String>, String>,
+    apps: Result<usize, String>,
+) -> Effect {
+    match (before, after, apps) {
+        (Err(reason), _, _) | (_, Err(reason), _) | (_, _, Err(reason)) => Effect::Unclear(reason),
+        (Ok(before), _, _) if before.is_empty() => {
+            Effect::Unclear("The service had no database before the task".to_owned())
+        }
+        (Ok(before), Ok(after), Ok(apps)) if is_new(&before, &after) && apps > 0 => {
+            Effect::Confirmed(format!(
+                "macOS created the database again with {apps} paths. It has the file {} instead of {}",
+                after.join(", "),
+                before.join(", ")
+            ))
+        }
+        (Ok(before), Ok(after), Ok(apps)) => Effect::Unclear(format!(
+            "The service has the files {after:?} and had {before:?}. The database has {apps} paths"
+        )),
+    }
 }
 
 /// Looks for the font database, and lets macOS create it again.
@@ -213,8 +275,7 @@ fn font_database() -> Reading {
             return Effect::Unclear("The file of the font database is the same".to_owned());
         }
         // A restart of the font service has the effect of a login.
-        let fonts =
-            run("/usr/bin/killall", &["fontd"]).and_then(|_| run(FONTS, &["fonts", "-list"]));
+        let fonts = run(KILLALL, &["fontd"]).and_then(|_| run(FONTS, &["fonts", "-list"]));
         match (fonts, number(&file)) {
             (Ok(fonts), Some(_)) => Effect::Confirmed(format!(
                 "macOS created the database again with {} lines of fonts",
@@ -361,7 +422,7 @@ fn all(effects: Vec<Effect>) -> Effect {
 
 /// Adds a job to a printer that does not exist.
 fn add_print_job() -> Result<(), String> {
-    let options = ["-p", PRINTER, "-v", PRINTER_ADDRESS, "-m", "raw"];
+    let options = ["-p", PRINTER, "-v", PRINTER_ADDRESS, "-m", PRINTER_MODEL];
     run_as_administrator("/usr/sbin/lpadmin", &options)?;
     // Without the option `-E`, the printer is stopped, so the job waits.
     run_as_administrator("/usr/sbin/cupsaccept", &[PRINTER])?;
@@ -424,6 +485,40 @@ mod tests {
             removed(failed(), rest(""), PRINTER),
             Effect::Unclear(_)
         ));
+    }
+
+    #[test]
+    fn the_service_shows_the_number_of_its_database() {
+        let output = "p734\nftxt\ni101\nn/usr/lib/dyld\nftxt\ni664\nn/private/var/a-v2.csstore\nf3\ni26\nn/private/var/trusted.db\nf4\nn/private/var/b-v2.csstore\n";
+        assert_eq!(numbers_of_databases(output), ["664"]);
+        assert!(numbers_of_databases("").is_empty());
+    }
+
+    #[test]
+    fn only_a_new_database_with_apps_proves_the_reset() {
+        let files = |numbers: &[&str]| -> Result<Vec<String>, String> {
+            Ok(numbers.iter().map(|number| (*number).to_owned()).collect())
+        };
+        let is_confirmed = |before, after, apps| {
+            matches!(database_effect(before, after, apps), Effect::Confirmed(_))
+        };
+        let failed = || Err("closed".to_owned());
+        assert!(is_confirmed(files(&["1"]), files(&["2"]), Ok(3)));
+        assert!(!is_confirmed(files(&["1"]), files(&["2"]), Ok(0)));
+        assert!(!is_confirmed(files(&["1"]), files(&["1"]), Ok(3)));
+        assert!(!is_confirmed(files(&["1"]), files(&[]), Ok(3)));
+        assert!(!is_confirmed(files(&[]), files(&["2"]), Ok(3)));
+        assert!(!is_confirmed(failed(), files(&["2"]), Ok(3)));
+        assert!(!is_confirmed(files(&["1"]), failed(), Ok(3)));
+        assert!(!is_confirmed(
+            files(&["1"]),
+            files(&["2"]),
+            Err("closed".to_owned())
+        ));
+        assert_eq!(
+            registered_apps("path: /a (0x1)\nname: A\npath: /b (0x2)\n"),
+            2
+        );
     }
 
     #[test]

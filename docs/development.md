@@ -57,7 +57,8 @@ The check changes the settings first, because some tasks delete databases that a
 | Task of the user | Performs the task with `Engine::run_task` |
 | Task of an administrator | Runs the same programs and arguments with `sudo -n`, because nobody can enter a password |
 | Spotlight index | Compares the files of the index on both volumes before and after the task. The check does not wait for the end of the new index. |
-| Hidden setting | Writes and reads each value with the functions of the app. After a restart of the reader, the check reads the last value again and restores the earlier value. |
+| List of apps and file types | Compares the number of the database file before and after the task. A restart of the service `lsd` has the effect of a restart of the Mac. |
+| Hidden setting | 1. Writes and reads each value with the functions of the app.<br>2. Restarts the reader of the setting.<br>3. Waits until the file in `~/Library/Preferences` has the last value.<br>4. Restarts the settings service `cfprefsd`, and reads the last value again.<br>5. Restores the earlier value. |
 
 ### Results of the check
 
