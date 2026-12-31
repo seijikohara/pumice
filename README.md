@@ -33,13 +33,14 @@ The name comes from the stone that people use to smooth and clean a surface.
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 26 or later.
-Pumice needs macOS 26 because its commands and hidden settings were checked only against that version.
-Pumice does not support Macs with an Intel processor.
+| Requirement | Value |
+| --- | --- |
+| Mac | Apple silicon. Pumice does not support an Intel processor. |
+| macOS | 26 or later. The commands and the hidden settings were checked only with macOS 26. |
 
 ### Install with Homebrew
 
-1. Run this command:
+1. Run the command:
 
    ```sh
    brew install --cask seijikohara/tap/pumice
@@ -47,57 +48,65 @@ Pumice does not support Macs with an Intel processor.
 
 2. [Approve the app](#approve-the-app).
 
-To update the app, run `brew upgrade --cask pumice`.
-The cask contains a new release within one day.
+| Task | Command |
+| --- | --- |
+| Update the app | `brew upgrade --cask pumice` |
+| Remove the app | `brew uninstall --cask pumice` |
+| Remove the app, your settings, and the history with the earlier values | `brew uninstall --zap --cask pumice` |
+| Install the nightly build | `brew install --cask seijikohara/tap/pumice@nightly` |
+| Update the nightly build | `brew upgrade --cask pumice@nightly` |
 
-To remove the app, run `brew uninstall --cask pumice`.
-The changes that you made with Pumice stay on your Mac.
-To return the hidden settings first, click **Reset all to the earlier values…** on the page **Hidden settings**.
-
-For the nightly build, use the cask `seijikohara/tap/pumice@nightly` instead.
-It contains the latest commit of the `develop` branch.
-A nightly build has no version for Homebrew, so `brew upgrade` skips it unless you name the cask.
-You can install only one of the two casks.
+- **Release:** The cask contains a new release within one day.
+- **Nightly build:** The build contains the latest commit of the `develop` branch. `brew upgrade` skips the build unless you name the cask, because the build has no version.
+- **One cask:** You can install only one of the two casks at the same time.
+- **Your changes:** The changes that you made with Pumice stay on your Mac after the removal of the app.
+- **Hidden settings:** To return the hidden settings, click **Reset all to the earlier values…** on the page **Hidden settings** before you remove the app.
 
 ### Install without Homebrew
 
-1. Download one of these builds:
+1. Download a build:
 
    | Build | Content | Download |
    | --- | --- | --- |
    | Release | The latest release, from the `main` branch | [`Pumice-arm64.zip`](https://github.com/seijikohara/pumice/releases/latest/download/Pumice-arm64.zip) |
    | Nightly | The latest commit of the `develop` branch | [`Pumice-nightly-arm64.zip`](https://github.com/seijikohara/pumice/releases/download/nightly/Pumice-nightly-arm64.zip) |
 
-2. Open the archive, and move **Pumice** to the **Applications** folder.
-3. [Approve the app](#approve-the-app).
+2. Open the archive.
+3. Move **Pumice** to the **Applications** folder.
+4. [Approve the app](#approve-the-app).
 
-To update the app, repeat these steps. Pumice does not update itself.
+> [!NOTE]
+> Pumice does not update itself. To update the app, repeat the steps.
 
 ### Approve the app
 
-Apple has not notarized Pumice, so macOS blocks the first start.
-Notarization needs a paid Apple Developer account, which this project does not have.
-Approve the app only if you trust this repository:
+macOS blocks the first start of Pumice, because Apple has not notarized the app.
 
-1. Open **Pumice**. In the warning, select **Done**, not **Move to Trash**.
-2. Open **System Settings**, and select **Privacy & Security**.
-3. Scroll down to **Security**, and select **Open Anyway** next to the message about Pumice. The button disappears about one hour after step 1.
-4. Enter your login password.
+- **Reason:** The notarization needs a paid Apple Developer account, which the project does not have.
+- **Repetition:** macOS asks again after each update, because macOS cannot recognize two builds as the same app.
 
-macOS asks again after each update, because it cannot recognize two builds as the same app.
-[Apple describes these steps](https://support.apple.com/en-us/102445) in more detail.
+> [!IMPORTANT]
+> Approve the app only if you trust the repository.
+
+1. Open **Pumice**. macOS shows a warning.
+2. In the warning, select **Done**, not **Move to Trash**.
+3. Open **System Settings** > **Privacy & Security**.
+4. Under **Security**, select **Open Anyway** next to the message about Pumice. The button disappears about one hour after step 1.
+5. Enter your login password.
+
+Apple describes the steps in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
 
 ### Verify the download
 
 GitHub signs a record of the origin of each build.
-To make sure that this repository produced your download, run this command before you open the archive:
+Before you open the archive, run the command to make sure that the repository produced your download:
 
 ```sh
 gh attestation verify Pumice-arm64.zip --repo seijikohara/pumice
 ```
 
-For the nightly build, use the name of its archive.
-If the command reports an error, delete the archive and download it again.
+- **Nightly build:** Use the name of the nightly archive, `Pumice-nightly-arm64.zip`.
+- **Error:** If the command reports an error, delete the archive, and download the archive again.
 
 ## First steps
 
@@ -176,5 +185,5 @@ Pumice is an independent project. It contains no code from this product.
 
 ## License
 
-Pumice uses the [MIT license](LICENSE).
-The app bundle contains the licenses of all dependencies in `Contents/Resources/ThirdPartyLicenses.txt`.
+- **Pumice:** [MIT license](LICENSE)
+- **Dependencies:** The app contains the licenses in `Contents/Resources/ThirdPartyLicenses.txt`.
