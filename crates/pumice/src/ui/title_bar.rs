@@ -1,8 +1,8 @@
 //! The title bar with the name of the page and its main command.
 
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Role, StatefulInteractiveElement as _, Styled as _,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, TitleBar,
         button::{Button, ButtonVariants as _},
@@ -41,15 +41,25 @@ impl Shell {
                     .child(self.page().label()),
             )
             .child(div().flex_1())
-            .children(commands)
             .child(
-                Button::new("commands")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Search)
-                    .label("Commands")
-                    .tooltip_with_action("All commands", &ShowCommands, Some(WINDOW_CONTEXT))
-                    .on_click(dispatch(ShowCommands)),
+                h_flex()
+                    .gap_2()
+                    // A press on a button must not move or zoom the window.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(commands)
+                    .child(
+                        Button::new("commands")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Search)
+                            .label("Commands")
+                            .tooltip_with_action(
+                                "All commands",
+                                &ShowCommands,
+                                Some(WINDOW_CONTEXT),
+                            )
+                            .on_click(dispatch(ShowCommands)),
+                    ),
             );
         TitleBar::new()
             .h(TITLE_BAR_HEIGHT)

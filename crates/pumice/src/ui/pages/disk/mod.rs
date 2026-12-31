@@ -19,6 +19,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         spinner::Spinner,
+        status_bar::StatusBar,
         v_flex,
     },
     div,
@@ -183,19 +184,15 @@ impl DiskPage {
         if total.count == 0 {
             return None;
         }
-        let theme = cx.theme();
-        let bar = h_flex()
+        let bar = StatusBar::new()
             .flex_none()
             .w_full()
             .min_h_12()
-            .gap_3()
-            .px_6()
-            .py_2()
-            .border_t_1()
-            .border_l_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .text_size(BODY);
+            .pl_6()
+            .pr_5()
+            .py_1()
+            .text_size(BODY)
+            .text_color(cx.theme().foreground);
         if let Some(count) = moving {
             return Some(bar.child(Spinner::new().small()).child(format!(
                 "Moving {} to the Trash…",
@@ -204,51 +201,45 @@ impl DiskPage {
         }
         let size = format_size(total.size);
         let is_scanning = disk.activity().is_some();
+        let count = format!("{} selected", format::count(total.count, "item"));
+        let state = v_flex()
+            .flex_1()
+            .min_w_0()
+            // In the smallest window, the text needs two lines beside the buttons.
+            .child(div().font_medium().child(count))
+            .when(total.shares_space(), |this| {
+                let freed = format!("Only {} become free", format_size(total.freed));
+                this.child(caption(freed, cx))
+            });
+        let clear = Button::new("clear-selection")
+            .ghost()
+            .small()
+            .label("Clear")
+            .accessibility_label("Clear the selection")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.model.update(cx, |model, cx| {
+                    let items = model.disk().selection();
+                    model.select_items(&items, false, cx);
+                });
+            }));
+        let move_to_trash = Button::new("move-to-trash")
+            .primary()
+            .small()
+            .icon(IconName::Trash)
+            .label(format!("Move {size} to the Trash…"))
+            .disabled(is_scanning)
+            .tooltip_with_action(
+                "Move the selected items to the Trash",
+                &MoveToTrash,
+                Some(WINDOW_CONTEXT),
+            )
+            .on_click(dispatch(MoveToTrash));
+        // The bar clips its content. The space shows the ring of a focused button.
+        let buttons = h_flex().flex_none().gap_2().p_1();
+        // The areas at the sides of the bar would shrink and hide a part of a button.
         Some(
-            bar.child(
-                div()
-                    .font_medium()
-                    .child(format!("{} selected", format::count(total.count, "item"))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(total.shares_space(), |this| {
-                        this.child(caption(
-                            format!("Only {} become free", format_size(total.freed)),
-                            cx,
-                        ))
-                    }),
-            )
-            .child(
-                Button::new("clear-selection")
-                    .ghost()
-                    .small()
-                    .label("Clear")
-                    .accessibility_label("Clear the selection")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.model.update(cx, |model, cx| {
-                            let items = model.disk().selection();
-                            model.select_items(&items, false, cx);
-                        });
-                    })),
-            )
-            .child(
-                Button::new("move-to-trash")
-                    .primary()
-                    .small()
-                    .icon(IconName::Trash)
-                    .label(format!("Move {size} to the Trash…"))
-                    .disabled(is_scanning)
-                    .tooltip_with_action(
-                        "Move the selected items to the Trash",
-                        &MoveToTrash,
-                        Some(WINDOW_CONTEXT),
-                    )
-                    .on_click(dispatch(MoveToTrash)),
-            ),
+            bar.child(state)
+                .child(buttons.child(clear).child(move_to_trash)),
         )
     }
 }

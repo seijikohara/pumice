@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 use futures_channel::mpsc;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, ElementId, Entity, ScrollDelta, SharedString,
-    TestAppContext, base::Root, component::WindowExt as _, point, px, size,
+    TestAppContext, VisualTestContext, base::Root, component::WindowExt as _, point, px, size,
     test::TestWindowExt as _,
 };
 use pumice_core::{Action, Level, SettingId, StartupState, TaskId, Value};
@@ -84,6 +84,22 @@ impl<'a> TestApp<'a> {
         self.cx.run_until_parked();
     }
 
+    /// Clicks an item in the sidebar with an ID.
+    fn click_item(&mut self, sidebar: &'static str, position: usize) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                let mut items = window.find_all("sidebar-item");
+                items.retain(|item| item.path().contains(&sidebar.into()));
+                let [.., row, _] = items[position].path() else {
+                    panic!("the item is in no row");
+                };
+                window.click(row.clone(), cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
     fn scroll(&mut self, id: impl Into<ElementId>, distance: f32) {
         let delta = ScrollDelta::Pixels(point(px(0.), px(distance)));
         self.cx
@@ -109,6 +125,66 @@ impl<'a> TestApp<'a> {
                 window.try_find(id).is_some()
             })
             .unwrap()
+    }
+
+    /// Returns the tree that VoiceOver reads.
+    fn accessibility_tree(&mut self) -> serde_json::Value {
+        VisualTestContext::from_window(self.window, self.cx).simulate_accessibility_activation();
+        let tree = self.cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        });
+        serde_json::from_str(&tree.unwrap()).unwrap()
+    }
+
+    /// Returns what VoiceOver reads for the elements with a role. The text of an
+    /// alert is in its child.
+    fn accessible_texts(&mut self, role: &str) -> Vec<String> {
+        let tree = self.accessibility_tree();
+        let nodes = tree["nodes"].as_object().unwrap();
+        let text = |node: &serde_json::Value| {
+            let aria = &node["aria"];
+            let text = aria["label"].as_str().or(aria["value"].as_str());
+            text.map(ToOwned::to_owned)
+        };
+        nodes
+            .values()
+            .filter(|node| node["aria"]["role"] == role)
+            .filter_map(|node| {
+                let child = node["children"][0].as_str().map(|child| &nodes[child]);
+                text(node).or_else(|| child.and_then(text))
+            })
+            .collect()
+    }
+
+    /// Returns the role of the element with the focus, as VoiceOver reads it.
+    fn focused_role(&mut self) -> Option<String> {
+        let tree = self.accessibility_tree();
+        let focus = tree["gpui_focus"].as_str()?;
+        let role = tree["nodes"][focus]["aria"]["role"].as_str();
+        role.map(ToOwned::to_owned)
+    }
+
+    /// Presses the Tab key until an element with a role has the focus.
+    fn focus_next(&mut self, role: &str) {
+        for _ in 0..200 {
+            self.press("tab");
+            if self.focused_role().as_deref() == Some(role) {
+                return;
+            }
+        }
+        panic!("the Tab key reaches no {role}");
+    }
+
+    /// Returns whether a control shows its details.
+    fn is_open(&mut self, id: impl Into<ElementId>) -> bool {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(id).expanded()
+            })
+            .unwrap()
+            .expect("the control announces its state")
     }
 
     fn show(&mut self, destination: Destination) {
@@ -168,6 +244,58 @@ fn the_keys_show_the_pages(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_keys_of_the_sidebar_open_a_page(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.focus_next("Tree");
+    app.press("down");
+    assert_eq!(app.page(), Page::Health);
+    app.press("enter");
+    assert_eq!(app.page(), Page::Symptoms);
+    // The focus stays in the sidebar for the next page.
+    assert_eq!(app.focused_role().as_deref(), Some("Tree"));
+    app.press("down");
+    app.press("space");
+    assert_eq!(app.page(), Page::DiskSpace);
+    app.press("end");
+    app.press("enter");
+    assert_eq!(app.page(), Page::History);
+}
+
+#[gpui_kit::test]
+fn the_keys_of_the_sidebar_start_at_the_open_page(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.focus_next("Tree");
+    for key in ["down", "down", "enter"] {
+        app.press(key);
+    }
+    assert_eq!(app.page(), Page::DiskSpace);
+    app.press("cmd-6");
+    app.focus_next("Tree");
+    app.press("enter");
+    assert_eq!(app.page(), Page::History);
+}
+
+#[gpui_kit::test]
+fn a_click_in_the_sidebar_moves_the_focus_to_the_page(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let (third, last) = (2, 5);
+    app.click_item("pages", third);
+    assert_eq!(app.page(), Page::DiskSpace);
+    assert_ne!(app.focused_role().as_deref(), Some("Tree"));
+    app.click_item("pages", last);
+    assert_eq!(app.page(), Page::History);
+}
+
+#[gpui_kit::test]
+fn the_sidebar_reads_its_numbers(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let pages = app.accessible_texts("TreeItem");
+    assert_eq!(pages.len(), Page::ALL.len());
+    assert!(pages.contains(&"Health, 2 need attention".to_owned()));
+    assert!(pages.contains(&"Symptoms".to_owned()));
+}
+
+#[gpui_kit::test]
 fn the_most_urgent_check_is_the_first(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     app.read(|model| {
@@ -216,6 +344,52 @@ fn a_task_runs_only_after_the_button(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_symptom_shows_one_step_at_a_time(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Symptom("icon"));
+    let (first, second) = (("trigger", 0_usize), ("trigger", 1_usize));
+    assert!(app.is_open(first) && !app.is_open(second));
+    app.click(second);
+    assert!(!app.is_open(first) && app.is_open(second));
+    app.click("run");
+    assert_eq!(app.mac.calls(), ["run Restart the Dock"]);
+    app.click(first);
+    for key in ["space", "enter"] {
+        app.press(key);
+        assert!(!app.is_open(first), "{key}");
+        app.press(key);
+        assert!(app.is_open(first), "{key}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_double_click_opens_only_the_next_step(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.cx.update(|cx| cx.set_reduce_motion(false));
+    app.show(Destination::Symptom("icon"));
+    app.click("run");
+    // The button stays visible while its step closes with a motion.
+    for _ in 0..2 {
+        app.click("next-step");
+    }
+    let is_open = [0_usize, 1].map(|index| app.is_open(("trigger", index)));
+    assert_eq!(is_open, [false, true]);
+}
+
+#[gpui_kit::test]
+fn a_good_check_shows_its_explanation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let (first, second) = (("trigger", 0_usize), ("trigger", 1_usize));
+    assert!(!app.is_open(first));
+    app.click(first);
+    app.press("tab");
+    app.press("space");
+    assert!(app.is_open(first) && app.is_open(second));
+    app.press("enter");
+    assert!(app.is_open(first) && !app.is_open(second));
+}
+
+#[gpui_kit::test]
 fn a_task_that_deletes_data_asks_first(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     app.show(Destination::Task(TaskId::ResetFontDatabases));
@@ -256,6 +430,8 @@ fn a_failure_has_a_reason(cx: &mut TestAppContext) {
         };
         assert!(reason.contains("No matching processes"), "{reason}");
     });
+    let alerts = app.accessible_texts("Alert");
+    assert!(alerts[0].contains("No matching processes"), "{alerts:?}");
 }
 
 #[gpui_kit::test]
@@ -299,6 +475,8 @@ fn the_text_size_has_keys(cx: &mut TestAppContext) {
 fn the_history_disappears_after_a_confirmation(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     app.press("cmd-,");
+    let second = 1;
+    app.click_item("settings-sidebar", second);
     app.click("clear-history");
     assert!(app.read(|model| !model.history().value().unwrap().entries.is_empty()));
     app.click("perform");
@@ -306,6 +484,83 @@ fn the_history_disappears_after_a_confirmation(cx: &mut TestAppContext) {
     assert!(app.read(|model| model.history().value().unwrap().entries.is_empty()));
     app.model(|model, cx| model.refresh(Page::History, cx));
     assert!(app.read(|model| model.history().value().unwrap().entries.is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_keys_open_and_close_the_settings(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-,");
+    let pages = Page::ALL.len();
+    assert_eq!(app.accessible_texts("TreeItem").len(), pages + 2);
+    // The search field has the first focus. The list and the controls follow.
+    let mut roles = vec![app.focused_role()];
+    for _ in 0..4 {
+        app.press("tab");
+        roles.push(app.focused_role());
+    }
+    let expected = ["TextInput", "Tree", "Button", "Button", "Switch"];
+    assert_eq!(roles, expected.map(|role| Some(role.to_owned())));
+    app.press("escape");
+    app.wait_for_dialog();
+    assert_eq!(app.accessible_texts("TreeItem").len(), pages);
+    app.press("cmd-2");
+    assert_eq!(app.page(), Page::Symptoms);
+}
+
+#[gpui_kit::test]
+fn return_keeps_the_settings_open(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-,");
+    app.input("size");
+    // The first Escape key removes the text of the search.
+    for key in ["enter", "escape"] {
+        app.press(key);
+        app.wait_for_dialog();
+        assert!(app.has("larger-text"), "{key}");
+    }
+    app.press("escape");
+    app.wait_for_dialog();
+    assert!(!app.has("larger-text"));
+}
+
+#[gpui_kit::test]
+fn the_settings_apply_at_once(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let values = |app: &mut TestApp| app.cx.update(|cx| Settings::get(cx).clone());
+    let percent = |app: &mut TestApp| {
+        let mut texts = app.accessible_texts("Label");
+        texts.retain(|text| text.ends_with('%'));
+        texts
+    };
+    app.press("cmd-,");
+    assert_eq!(percent(&mut app), ["100%"]);
+    app.click("larger-text");
+    assert_eq!(values(&mut app).text_percent(), 106);
+    assert_eq!(percent(&mut app), ["106%"]);
+    // Another command can change the value while the dialog is open.
+    app.cx
+        .update(|cx| Settings::update(cx, Values::reset_text_size));
+    assert_eq!(percent(&mut app), ["100%"]);
+    app.click("smaller-text");
+    assert_eq!(percent(&mut app), ["93%"]);
+    app.click("reset-text");
+    assert_eq!(percent(&mut app), ["100%"]);
+    app.click("check");
+    assert!(!values(&mut app).plays_trash_sound);
+}
+
+#[gpui_kit::test]
+fn a_button_copies_its_own_command(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    // A button ignores further clicks for two seconds. The button of another command must
+    // work at once.
+    for id in [TaskId::RestartFinder, TaskId::ResetFontDatabases] {
+        app.show(Destination::Task(id));
+        app.click("copy-task");
+        let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+        let commands = id.task().shown_commands();
+        assert_eq!(copied, Some(commands.join("\n")));
+    }
 }
 
 #[gpui_kit::test]
@@ -367,8 +622,10 @@ fn a_tool_cleans_its_own_folder(cx: &mut TestAppContext) {
     app.click("measure");
     // The Trash does not receive this data, so nothing selects it.
     assert!(!app.has("select-pnpm-store"));
+    assert!(!app.is_open("open-pnpm-store"));
     let shell = app.shell.clone();
     shell.update(app.cx, |shell, cx| shell.reveal("pnpm-store", cx));
+    assert!(app.is_open("open-pnpm-store"));
     // The Return key cancels an operation without a way back.
     app.click("clean-pnpm-store");
     app.press("enter");
@@ -415,6 +672,8 @@ fn a_refused_search_has_a_reason(cx: &mut TestAppContext) {
         assert_eq!(disk.search_failure(&pumice_core::CARGO_TARGETS), None);
         assert!(disk.reports().is_empty());
     });
+    let alerts = app.accessible_texts("Alert");
+    assert!(alerts[0].contains("Library folder"), "{alerts:?}");
 }
 
 #[gpui_kit::test]
@@ -556,6 +815,21 @@ fn the_search_hides_the_other_settings(cx: &mut TestAppContext) {
     assert!(app.has("value-AppleShowAllFiles"));
 }
 
+#[gpui_kit::test]
+fn the_keys_open_a_source(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Setting(SettingId::DockDelay));
+    assert_eq!(app.accessible_texts("Link"), ["macOS defaults list"]);
+    app.focus_next("Link");
+    assert_eq!(app.cx.opened_url(), None);
+    app.press("enter");
+    let source = pumice_core::SETTINGS
+        .iter()
+        .find(|setting| setting.id == SettingId::DockDelay)
+        .and_then(|setting| setting.sources.iter().find_map(|source| source.url));
+    assert_eq!(app.cx.opened_url().as_deref(), source);
+}
+
 /// Returns the state of a startup item.
 fn startup_state(app: &TestApp, title: &str) -> StartupState {
     app.read(|model| {
@@ -619,7 +893,9 @@ fn an_item_of_a_move_returns_alone(cx: &mut TestAppContext) {
     for _ in 0..4 {
         app.press("tab");
     }
+    assert!(!app.is_open(("entry", 3_u64)));
     app.press("space");
+    assert!(app.is_open(("entry", 3_u64)));
     // The third item is already at its original place.
     assert!(app.has("undo-3-0"));
     assert!(!app.has("undo-3-2"));

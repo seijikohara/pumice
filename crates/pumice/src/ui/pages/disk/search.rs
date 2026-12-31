@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
     SharedString, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
+        alert::Alert,
         button::{Button, ButtonGroup},
         checkbox::Checkbox,
         h_flex, v_flex,
@@ -23,8 +24,8 @@ use crate::{
     format,
     model::DiskActivity,
     settings::Settings,
-    theme::{BODY, level_color},
-    ui::elements::{banner, caption, heading, icon_button, quiet_icon},
+    theme::BODY,
+    ui::elements::{alert, caption, heading, icon_button, quiet_icon},
 };
 
 /// The limits for the search for large files, in bytes.
@@ -108,18 +109,28 @@ impl DiskPage {
     }
 
     /// Shows why the last search for the items of a location failed.
-    fn render_failure(&self, location: &Location, cx: &Context<Self>) -> Option<Div> {
+    fn render_failure(&self, location: &Location, cx: &Context<Self>) -> Option<Alert> {
         let reason = self.model.read(cx).disk().search_failure(location)?;
-        let color = level_color(Level::Problem, cx);
-        Some(banner(IconName::CircleAlert, color, reason.clone(), cx))
+        Some(alert(
+            "search-failure",
+            IconName::CircleAlert,
+            Level::Problem,
+            reason.clone(),
+            cx,
+        ))
     }
 
     /// Shows why files can be missing in the result of the last search for large files.
-    fn render_missing_files(&self, cx: &Context<Self>) -> Option<Div> {
+    fn render_missing_files(&self, cx: &Context<Self>) -> Option<Alert> {
         let disk = self.model.read(cx).disk();
         let text = missing_files(disk.is_search_short(), disk.unreadable())?;
-        let color = level_color(Level::Attention, cx);
-        Some(banner(IconName::CircleAlert, color, text, cx))
+        Some(alert(
+            "missing-files",
+            IconName::CircleAlert,
+            Level::Attention,
+            text,
+            cx,
+        ))
     }
 
     fn render_cargo_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -286,7 +297,7 @@ fn short_size(size: u64) -> String {
 fn row(
     title: &'static str,
     explanation: &'static str,
-    message: Option<Div>,
+    message: Option<Alert>,
     buttons: impl IntoElement,
     cx: &Context<DiskPage>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {

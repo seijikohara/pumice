@@ -146,7 +146,7 @@ The user guide lists [everything that Pumice stores](docs/guide.md#what-pumice-s
 | State | Measurement | Value |
 | --- | --- | --- |
 | Open window | Memory | 28 MB |
-| Open window without use | CPU time in 10 min | 0.05 s |
+| Open window without use | CPU time in 10 min | 0.02 s |
 | Measurement of 908,709 files | Time | 8.4 to 14.7 s |
 | Measurement of 908,709 files | Highest memory | About 137 MB |
 | On the disk | Size of the app | 22 MB |

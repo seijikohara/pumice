@@ -46,7 +46,7 @@ To check your Mac again, click **Refresh**, or press <kbd>⌘R</kbd>.
 
 - **Order:** The most urgent check is at the top. A check without a result is above the good checks, and the title of the page mentions the missing result.
 - **Next step:** An urgent check shows the reason and the next step. Most of the urgent checks have a button that opens the correct page, app, or system setting.
-- **Good checks:** Click a good check to see the explanation.
+- **Good checks:** Click a good check to see the explanation. A second click hides the explanation.
 
 | Level | Meaning |
 | --- | --- |
@@ -84,7 +84,7 @@ The page **Symptoms** connects a problem with the steps that can solve the probl
 
 1. Select the symptom, or enter a word in the field **What is wrong?**. The search also reads the explanations.
 2. Read the text at the top. The text names a cause, and what to check first.
-3. Open the first step.
+3. Open the first step. One step is open at a time.
 4. Read the [explanation of the task](#read-the-explanation-of-a-task).
 5. Click **Run**. The output appears below the button.
 6. Follow the message at the end. Some tasks need a login or a restart of the Mac.
@@ -517,13 +517,16 @@ A task does not start from the list. Pumice shows the explanation of the task fi
 
 ## Change the settings of Pumice
 
-To open the settings, press <kbd>⌘,</kbd>.
+1. Press <kbd>⌘,</kbd>.
+2. Select a page at the left, or enter a word in the field **Search**.
+3. Change a value. The change applies immediately.
 
-| Setting | Default | Effect |
-| --- | --- | --- |
-| **Text size** | 100% | Changes the size of the text, from 75% to 137% |
-| **Sound after a move to the Trash** | On | Plays the sound of the Finder |
-| **History** | None | **Clear history…** deletes the list of all operations. |
+| Page | Setting | Default | Effect |
+| --- | --- | --- | --- |
+| **General** | **Text size** | 100% | Changes the size of the text, from 75% to 137% |
+| **General** | **Sound after a move to the Trash** | On | Plays the sound of the Finder |
+| **History** | **Number of entries** | None | Shows the number of operations in the history |
+| **History** | **Clear the history** | None | **Clear history…** deletes the list of all operations. |
 
 - **Clear the history:** You cannot undo the deletion, and the buttons **Undo** disappear. Your changes stay on the Mac.
 - **Hidden settings:** Pumice keeps the earlier values of the hidden settings after the deletion, so **Reset** still works.
@@ -649,13 +652,16 @@ To give the permission:
 - **Search on the other pages:** On the other pages, <kbd>⌘F</kbd> opens the list of the commands.
 - **First measurement:** <kbd>⌘R</kbd> has no effect on the page **Disk space** before the first measurement. Click **Measure** first.
 
-The sidebar and the lists of the symptoms and the startup items have more shortcuts:
+The lists have more shortcuts:
 
-| Action | Shortcut |
-| --- | --- |
-| Select the next or the previous row | <kbd>↓</kbd>, <kbd>↑</kbd> |
-| Start or stop the selected startup item | <kbd>Space</kbd> |
+| List | Action | Shortcut |
+| --- | --- | --- |
+| Symptoms and startup items | Select the next or the previous row | <kbd>↓</kbd>, <kbd>↑</kbd> |
+| Startup items | Start or stop the selected item | <kbd>Space</kbd> |
+| Sidebar, and the pages of the settings | Move the focus to the next or the previous page | <kbd>↓</kbd>, <kbd>↑</kbd> |
+| Sidebar, and the pages of the settings | Move the focus to the first or the last page | <kbd>Home</kbd>, <kbd>End</kbd> |
+| Sidebar, and the pages of the settings | Open the page with the focus | <kbd>Return</kbd> or <kbd>Space</kbd> |
 
-- **Controls:** To reach a control without the pointer, press <kbd>Tab</kbd>.
+- **Controls:** To reach a control or a link without the pointer, press <kbd>Tab</kbd>. To use a link, press <kbd>Return</kbd>. To use a button, press <kbd>Return</kbd> or <kbd>Space</kbd>.
 - **Dialogs:** To close a dialog, press <kbd>Esc</kbd>.
 - **Operations without an undo:** If you cannot undo an operation, the dialog starts with the focus on **Cancel**.

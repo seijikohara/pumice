@@ -6,7 +6,7 @@ use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Bounds, Context, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, PathBuilder, Pixels, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas,
-    component::{StyledExt as _, tooltip::Tooltip, v_flex},
+    component::{ActiveTheme as _, StyledExt as _, tooltip::Tooltip, v_flex},
     div, ease_out_quint, fill, point,
     prelude::FluentBuilder as _,
     px, relative, size,
@@ -209,6 +209,8 @@ fn selected_part(disk: &Disk, report: &LocationReport) -> f32 {
 
 impl DiskPage {
     /// Shows the picture. The last report is the top layer.
+    ///
+    /// No component draws a stack of sizes with a selected part in each of them.
     pub(super) fn render_layers(
         &self,
         window: &Window,
@@ -265,7 +267,7 @@ impl DiskPage {
                     .w_full()
                     .justify_end()
                     .overflow_hidden()
-                    .rounded_b_lg()
+                    .rounded_b(cx.theme().radius_lg)
                     .children(layers),
             )
     }

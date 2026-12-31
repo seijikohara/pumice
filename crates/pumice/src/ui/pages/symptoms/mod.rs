@@ -10,6 +10,7 @@ use gpui_kit::{
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
+        empty::{Empty, EmptyHeader},
         input::{Input, InputEvent, InputState},
         v_flex,
     },
@@ -28,7 +29,9 @@ use crate::{
     theme::{BODY, TITLE, is_narrow},
     ui::{
         dialogs::Confirmation,
-        elements::{caption, facts, heading, paragraph, quiet_icon, scroll_area},
+        elements::{
+            caption, empty_description, facts, heading, paragraph, quiet_icon, scroll_area,
+        },
     },
 };
 
@@ -275,9 +278,9 @@ impl SymptomsPage {
         }
     }
 
-    /// Opens another remedy, or closes the open one.
-    fn toggle(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.open = (self.open != Some(index)).then_some(index);
+    /// Opens a remedy, and closes the other ones.
+    fn open(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.open = Some(index);
         self.answer = None;
         cx.notify();
     }
@@ -389,6 +392,10 @@ impl SymptomsPage {
             .into_any_element()
     }
 
+    /// Shows the symptoms and the tasks.
+    ///
+    /// The component `List` measures one height for all headings. The first group
+    /// here has no heading, and the group of the tasks has headings of two levels.
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let has_ring = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let rows = self.rows.clone();
@@ -409,16 +416,17 @@ impl SymptomsPage {
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(-1, cx)))
             .flex_1()
             .min_h_0()
-            .child(scroll_area("symptoms-scroll", &self.list_scroll, |area| {
-                area.flex().flex_col().px_2().pb_4().children(rows)
-            }))
-            .when(is_empty, |this| {
-                this.child(
-                    caption("No symptom and no task contains these words", cx)
-                        .absolute()
-                        .top_4()
-                        .left_4(),
-                )
+            .child(if is_empty {
+                Empty::new()
+                    .header(EmptyHeader::new().description(empty_description(
+                        "No symptom and no task contains these words",
+                    )))
+                    .into_any_element()
+            } else {
+                scroll_area("symptoms-scroll", &self.list_scroll, |area| {
+                    area.flex().flex_col().px_2().pb_4().children(rows)
+                })
+                .into_any_element()
             });
         v_flex()
             .flex_none()
@@ -462,13 +470,10 @@ impl SymptomsPage {
                             .border_t_1()
                             .border_color(cx.theme().border)
                             .child(heading(job.name))
-                            .child(facts(
-                                [
-                                    ("Work", SharedString::from(job.purpose)),
-                                    ("Schedule", job.schedule.into()),
-                                ],
-                                cx,
-                            ))
+                            .child(facts([
+                                ("Work", SharedString::from(job.purpose)),
+                                ("Schedule", job.schedule.into()),
+                            ]))
                     })))
             }
         }

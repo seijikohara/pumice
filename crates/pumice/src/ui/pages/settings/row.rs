@@ -1,11 +1,12 @@
 //! One hidden setting: the explanation, the control, and the details.
 
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _,
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        collapsible::Collapsible,
+        description_list::DescriptionList,
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
         switch::Switch,
@@ -27,8 +28,8 @@ use crate::{
 };
 
 const DESCRIPTION_WIDTH: f32 = 580.;
-/// The width of the names in the list of commands.
-const VALUE_WIDTH: f32 = 160.;
+/// The width of the names in the list of commands, with the space after them.
+const VALUE_WIDTH: f32 = 172.;
 /// The size of the mark next to a changed setting.
 const MARK: f32 = 6.;
 
@@ -41,6 +42,7 @@ impl SettingsPage {
         let setting = state.setting;
         let id = setting.id;
         let is_open = self.open.contains(&id);
+        // The component `Badge` puts its dot only at the corner of another element.
         let mark = state.is_changed.then(|| {
             div()
                 .absolute()
@@ -50,11 +52,11 @@ impl SettingsPage {
                 .rounded_full()
                 .bg(cx.theme().primary)
         });
-        let title = disclosure(setting.key, is_open, cx)
-            .aria_label(setting.title)
+        let title = div().flex_1().min_w_0().font_medium().child(setting.title);
+        let title = disclosure(setting.key, is_open, setting.title, title, cx)
+            .w_full()
             .ml_neg_1()
             .min_h_7()
-            .child(div().font_medium().child(setting.title))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_details(id, cx)));
         let description = div()
             .max_w(text_width(DESCRIPTION_WIDTH))
@@ -63,7 +65,8 @@ impl SettingsPage {
             .line_height(relative(1.45))
             .text_color(cx.theme().muted_foreground)
             .child(setting.description);
-        v_flex()
+        Collapsible::new()
+            .open(is_open)
             .relative()
             .py_3()
             .border_t_1()
@@ -84,7 +87,7 @@ impl SettingsPage {
                     )
                     .child(self.render_control(state, cx)),
             )
-            .when(is_open, |this| this.child(details(state, cx)))
+            .when(is_open, |this| this.content(details(state, cx)))
             .into_any_element()
     }
 
@@ -236,36 +239,34 @@ fn details(state: &SettingState, cx: &Context<SettingsPage>) -> impl IntoElement
     };
     lines.push(("Visible", effect.into()));
     let choices = values::choices(setting);
+    let command_list = DescriptionList::horizontal()
+        .large()
+        .columns(1)
+        .bordered(false)
+        .label_width(text_width(VALUE_WIDTH));
+    let command_list = choices
+        .iter()
+        .enumerate()
+        .fold(command_list, |list, (index, choice)| {
+            let lines = [values::command(
+                setting,
+                values::stored(state, choice).as_ref(),
+            )];
+            let copy = SharedString::from(format!("copy-{}-{index}", setting.key));
+            let name = div().pt_1p5().text_size(BODY).child(choice.label);
+            let command = commands(copy, &lines, cx);
+            list.item(name.into_any_element(), command.into_any_element(), 1)
+        });
     v_flex()
         .pl_5()
         .pt_3()
         .gap_3()
-        .child(facts(lines, cx))
+        .child(facts(lines))
         .child(
             v_flex()
                 .gap_1p5()
                 .child(caption("Pumice runs one of these commands", cx))
-                .children(choices.iter().enumerate().map(|(index, choice)| {
-                    let command = values::command(setting, values::stored(state, choice).as_ref());
-                    let copy = SharedString::from(format!("copy-{}-{index}", setting.key));
-                    h_flex()
-                        .items_start()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(text_width(VALUE_WIDTH))
-                                .pt_1p5()
-                                .text_size(BODY)
-                                .child(choice.label),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(commands(copy, &[command], cx)),
-                        )
-                })),
+                .child(command_list),
         )
         .child(sources(setting.sources, cx))
 }
