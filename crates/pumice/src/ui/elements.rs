@@ -93,7 +93,7 @@ pub fn empty_description(text: impl Into<SharedString>) -> EmptyDescription {
     EmptyDescription::new().text_size(BODY).child(text.into())
 }
 
-/// Shows that a page reads its content.
+/// Shows that a page reads its content. The component `Spinner` has no text.
 pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
     h_flex()
         .size_full()
@@ -243,6 +243,8 @@ pub fn sources(sources: &'static [Source], cx: &App) -> impl IntoElement {
 }
 
 /// Shows commands as in a terminal, with a button that copies them.
+///
+/// The component `Clipboard` is only the button, without a place for the text.
 pub fn commands(id: impl Into<ElementId>, lines: &[String], cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     h_flex()
@@ -330,7 +332,7 @@ pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) 
         .child(div().flex_1().min_w_0().child(content))
 }
 
-/// Returns an area that scrolls, with the bar at its edge. The caller adds the
+/// Returns an area with the component `Scrollbar` at its edge. The caller adds the
 /// content. A handle can scroll to one of its children.
 pub fn scroll_area(
     id: &'static str,

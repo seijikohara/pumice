@@ -97,6 +97,10 @@ impl DiskPage {
         cx.notify();
     }
 
+    /// Shows the locations in groups. A location opens in its place.
+    ///
+    /// The component `DataTable` gives all rows one height, and has no place for the
+    /// name of a group.
     pub(super) fn render_list(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let model = self.model.clone();
         let reports = model.read(cx).disk().reports().to_vec();

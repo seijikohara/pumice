@@ -392,6 +392,10 @@ impl SymptomsPage {
             .into_any_element()
     }
 
+    /// Shows the symptoms and the tasks.
+    ///
+    /// The component `List` measures one height for all headings. The first group
+    /// here has no heading, and the group of the tasks has headings of two levels.
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let has_ring = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let rows = self.rows.clone();

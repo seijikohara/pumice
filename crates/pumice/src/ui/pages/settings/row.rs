@@ -42,6 +42,7 @@ impl SettingsPage {
         let setting = state.setting;
         let id = setting.id;
         let is_open = self.open.contains(&id);
+        // The component `Badge` puts its dot only at the corner of another element.
         let mark = state.is_changed.then(|| {
             div()
                 .absolute()

@@ -314,6 +314,10 @@ impl StartupPage {
             .into_any_element()
     }
 
+    /// Shows the items below the names of their groups.
+    ///
+    /// The component `DataTable` cannot show a name between its rows. The component
+    /// `List` has no columns.
     fn render_list(
         &self,
         report: &StartupReport,

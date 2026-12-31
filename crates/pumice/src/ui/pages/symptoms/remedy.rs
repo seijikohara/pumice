@@ -91,6 +91,7 @@ impl SymptomsPage {
     ) -> impl IntoElement + use<> {
         let (title, impact) = describe(remedy);
         let theme = cx.theme();
+        // The numbers of the component `Stepper` cannot open a step.
         let number = div()
             .flex_none()
             .size(px(NUMBER_SIZE))
@@ -272,6 +273,8 @@ impl SymptomsPage {
     }
 
     /// Shows the output of a command. New lines appear at the end.
+    ///
+    /// No component shows a text that grows with its end visible.
     fn render_output(&self, lines: &[SharedString], cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         v_flex()

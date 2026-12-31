@@ -262,6 +262,9 @@ impl HistoryPage {
         );
     }
 
+    /// Shows an operation. Its details open below the row.
+    ///
+    /// The component `DataTable` gives all rows one height, so a row cannot open.
     fn render_entry(&self, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let id = entry.id;
         let is_open = self.open.contains(&id);
