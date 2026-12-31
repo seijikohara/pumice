@@ -95,7 +95,7 @@ impl Confirmation {
                 content = content.child(paragraph(self.text.clone()));
             }
             if !self.facts.is_empty() {
-                content = content.child(facts(self.facts.clone(), cx));
+                content = content.child(facts(self.facts.clone()));
             }
             if !self.commands.is_empty() {
                 let title = match self.commands.len() {

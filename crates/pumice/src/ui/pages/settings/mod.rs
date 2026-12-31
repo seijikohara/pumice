@@ -29,7 +29,7 @@ use crate::{
     ui::{
         commands::area_label,
         dialogs::Confirmation,
-        elements::{Placeholder, caption, heading, quiet_icon, reading, scroll_area},
+        elements::{caption, empty, heading, quiet_icon, reading, scroll_area},
         notices,
     },
 };
@@ -261,20 +261,23 @@ impl Render for SettingsPage {
         let reading_of_settings = self.model.read(cx).settings();
         let Some(settings) = reading_of_settings.value().cloned() else {
             return page.child(match reading_of_settings.failure() {
-                Some(failure) => Placeholder::new(
+                Some(failure) => empty(
                     IconName::SlidersHorizontal,
                     "Pumice cannot read the settings",
+                    failure.clone(),
                 )
-                .explanation(failure.clone())
-                .render(cx),
-                None => reading("Reading the settings…", cx),
+                .into_any_element(),
+                None => reading("Reading the settings…", cx).into_any_element(),
             });
         };
         let list = self.render_list(&settings, cx);
         let content = if list.is_empty() {
-            Placeholder::new(IconName::Search, "No setting contains these words")
-                .explanation("The search reads the names, the descriptions, and the keys.")
-                .render(cx)
+            empty(
+                IconName::Search,
+                "No setting contains these words",
+                "The search reads the names, the descriptions, and the keys.",
+            )
+            .into_any_element()
         } else {
             scroll_area("settings", &self.scroll, |area| {
                 area.flex().flex_col().px_6().pb_6().children(
@@ -282,6 +285,7 @@ impl Render for SettingsPage {
                         .map(|row| div().w_full().max_w(px(LIST_WIDTH)).child(row)),
                 )
             })
+            .into_any_element()
         };
         page.child(
             v_flex()

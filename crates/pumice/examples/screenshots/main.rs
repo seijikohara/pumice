@@ -196,6 +196,11 @@ const OTHER: &[(&str, Act)] = &[
     ("other-settings-details", |scene| {
         scene.show(Destination::Setting(SettingId::DockDelay))
     }),
+    ("other-settings-source", |scene| {
+        scene.show(Destination::Setting(SettingId::ScreenshotFormat))?;
+        scene.press("cmd-f d o c k space d e l a y tab tab space")?;
+        scene.press("tab tab tab tab tab tab tab")
+    }),
     ("other-settings-end", |scene| {
         scene.show(Destination::Setting(SettingId::SaveToICloud))
     }),
@@ -253,6 +258,10 @@ const OTHER: &[(&str, Act)] = &[
         scene.show(Destination::Symptom("app-settings"))?;
         scene.model(|model, cx| model.find_damaged_preferences(cx))
     }),
+    ("other-symptom-search", |scene| {
+        scene.show(Destination::Page(Page::Symptoms))?;
+        scene.press("cmd-f x y z")
+    }),
     ("other-history-empty", |scene| {
         scene.show(Destination::Page(Page::History))?;
         scene.model(|model, cx| model.clear_history(cx))
@@ -262,6 +271,12 @@ const OTHER: &[(&str, Act)] = &[
         measure(scene)?;
         scene.select("xcode-derived-data", 0..3)?;
         scene.show_large(Page::DiskSpace)
+    }),
+    ("small-disk-focus", |scene| {
+        measure(scene)?;
+        scene.select("xcode-derived-data", 0..3)?;
+        scene.show_large(Page::DiskSpace)?;
+        scene.press("cmd-= cmd-= cmd-= shift-tab shift-tab shift-tab shift-tab")
     }),
     ("small-settings", |scene| {
         scene.show_large(Page::HiddenSettings)
@@ -282,7 +297,21 @@ const OTHER: &[(&str, Act)] = &[
         })
     }),
     ("other-commands", |scene| scene.press("cmd-k")),
+    ("other-sidebar-focus", |scene| {
+        scene.show(Destination::Page(Page::History))?;
+        scene.press("shift-tab up")
+    }),
     ("other-app-settings", |scene| scene.press("cmd-,")),
+    ("other-app-settings-history", |scene| {
+        scene.press("cmd-, tab down enter")
+    }),
+    ("other-app-settings-search", |scene| {
+        scene.press("cmd-, s o u n d")
+    }),
+    ("small-app-settings", |scene| {
+        scene.show_large(Page::Health)?;
+        scene.press("cmd-,")
+    }),
 ];
 
 fn main() -> Result<()> {

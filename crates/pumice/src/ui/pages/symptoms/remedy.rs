@@ -2,12 +2,14 @@
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+        accordion::Accordion,
         button::{Button, ButtonVariants as _},
         h_flex,
         spinner::Spinner,
+        tag::TagVariant,
         v_flex,
     },
     div,
@@ -26,14 +28,15 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            administrator_note, badge, banner, caption, code, commands, disclosure, facts,
-            paragraph, sources,
+            administrator_note, alert, badge, caption, code, commands, facts, paragraph, sources,
         },
     },
 };
 
 const OUTPUT_HEIGHT: f32 = 200.;
 const NUMBER_SIZE: f32 = 22.;
+/// The space before the content of a step, which starts below the name of the step.
+const STEP_INDENT: f32 = 42.;
 
 /// The name of a remedy, and what it does to the Mac.
 fn describe(remedy: Remedy) -> (&'static str, Impact) {
@@ -54,60 +57,72 @@ impl SymptomsPage {
         symptom: &'static Symptom,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_narrow = self.is_narrow;
-        let steps = symptom.remedies.iter().enumerate().map(|(index, &remedy)| {
+        let steps = Accordion::new("remedies")
+            .h_auto()
+            .on_toggle_click(cx.listener(|this, open: &[usize], _, cx| {
+                this.open = open.first().copied();
+                this.answer = None;
+                cx.notify();
+            }));
+        let remedies = symptom.remedies.iter().enumerate();
+        remedies.fold(steps, |steps, (index, &remedy)| {
+            let next = symptom.remedies.get(index + 1);
+            let content = self.render_remedy(remedy, next, index, cx);
             let is_open = self.open == Some(index);
-            let (title, impact) = describe(remedy);
-            let theme = cx.theme();
-            let number = div()
-                .flex_none()
-                .size(px(NUMBER_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .text_size(CAPTION)
-                .font_semibold()
-                .map(|this| {
-                    if is_open {
-                        this.bg(theme.primary).text_color(theme.primary_foreground)
-                    } else {
-                        this.bg(theme.muted).text_color(theme.muted_foreground)
-                    }
-                })
-                .child((index + 1).to_string());
-            let color = match impact {
-                Impact::Deletes => level_color(Level::Attention, cx),
-                _ => theme.muted_foreground,
-            };
-            v_flex()
-                .border_t_1()
-                .border_color(theme.border)
-                .py_1()
-                .child(
-                    disclosure(("remedy", index), is_open, cx)
-                        .aria_label(format!("Step {}: {title}", index + 1))
-                        .h_10()
-                        .child(number)
-                        .child(div().flex_1().min_w_0().font_semibold().child(title))
-                        // The explanation of the step names the effect, too.
-                        .when(!is_narrow, |this| {
-                            this.child(badge(impact_label(impact), color))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(index, cx))),
-                )
-                .when(is_open, |this| {
-                    this.child(div().pl_12().pt_1().pb_4().child(self.render_remedy(
-                        remedy,
-                        symptom.remedies.get(index + 1),
-                        index,
-                        cx,
-                    )))
-                })
-                .into_any_element()
-        });
-        let steps: Vec<AnyElement> = steps.collect();
-        v_flex().children(steps)
+            let title = self.render_title(index, remedy, is_open, cx);
+            steps.item(|item| {
+                item.open(is_open)
+                    .title(title)
+                    .accessibility_label(format!("Step {}: {}", index + 1, describe(remedy).0))
+                    .text_size(BODY)
+                    .content_style(StyleRefinement::default().pl(px(STEP_INDENT)).pb_4())
+                    .child(content)
+            })
+        })
+    }
+
+    /// Shows the number of a step, its name, and its effect.
+    fn render_title(
+        &self,
+        index: usize,
+        remedy: Remedy,
+        is_open: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (title, impact) = describe(remedy);
+        let theme = cx.theme();
+        // The numbers of the component `Stepper` cannot open a step.
+        let number = div()
+            .flex_none()
+            .size(px(NUMBER_SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_size(CAPTION)
+            .font_semibold()
+            .map(|this| {
+                if is_open {
+                    this.bg(theme.primary).text_color(theme.primary_foreground)
+                } else {
+                    this.bg(theme.muted).text_color(theme.muted_foreground)
+                }
+            })
+            .child((index + 1).to_string());
+        let variant = match impact {
+            Impact::Deletes => TagVariant::Warning,
+            _ => TagVariant::Secondary,
+        };
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(number)
+            .child(div().flex_1().min_w_0().font_semibold().child(title))
+            // The explanation of the step names the effect, too.
+            .when(!self.is_narrow, |this| {
+                this.child(badge(impact_label(impact), variant))
+            })
     }
 
     fn render_remedy(
@@ -179,15 +194,12 @@ impl SymptomsPage {
         v_flex()
             .gap_4()
             .child(paragraph(task.purpose))
-            .child(facts(
-                [
-                    ("Changes", SharedString::from(task.changes)),
-                    ("You lose", task.loses.into()),
-                    ("To return", task.undo.into()),
-                    ("Time", task.duration.into()),
-                ],
-                cx,
-            ))
+            .child(facts([
+                ("Changes", SharedString::from(task.changes)),
+                ("You lose", task.loses.into()),
+                ("To return", task.undo.into()),
+                ("Time", task.duration.into()),
+            ]))
             .child(commands("copy-task", &task.shown_commands(), cx))
             .child(sources(task.sources, cx))
             .child(self.render_run(task, cx))
@@ -261,6 +273,8 @@ impl SymptomsPage {
     }
 
     /// Shows the output of a command. New lines appear at the end.
+    ///
+    /// No component shows a text that grows with its end visible.
     fn render_output(&self, lines: &[SharedString], cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         v_flex()
@@ -295,7 +309,9 @@ impl SymptomsPage {
             .outline()
             .small()
             .label("Try the next step")
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(index + 1, cx)));
+            // The button stays visible while its step closes. A second click must not close
+            // the next step.
+            .on_click(cx.listener(move |this, _, _, cx| this.open(index + 1, cx)));
         // A task that only reads cannot solve a problem.
         if task.impact == Impact::ReadsOnly {
             return has_next.then(|| h_flex().child(next).into_any_element());
@@ -364,9 +380,10 @@ impl SymptomsPage {
             )
             .children(report.map(|report| render_app(&report, cx)))
             .children(failure.map(|failure| {
-                banner(
+                alert(
+                    "app-failure",
                     IconName::CircleAlert,
-                    level_color(Level::Problem, cx),
+                    Level::Problem,
                     failure,
                     cx,
                 )
@@ -380,9 +397,10 @@ impl SymptomsPage {
         let (files, failure) = (search.value().cloned(), search.failure().cloned());
         let result = files.map(|files| {
             if files.is_empty() {
-                return banner(
+                return alert(
+                    "readable-preferences",
                     IconName::CircleCheck,
-                    level_color(Level::Good, cx),
+                    Level::Good,
                     "Every preferences file is readable.",
                     cx,
                 )
@@ -418,9 +436,10 @@ impl SymptomsPage {
             )
             .children(result)
             .children(failure.map(|failure| {
-                banner(
+                alert(
+                    "preferences-failure",
                     IconName::CircleAlert,
-                    level_color(Level::Problem, cx),
+                    Level::Problem,
                     failure,
                     cx,
                 )
@@ -521,7 +540,7 @@ fn render_result(
             ),
         },
     };
-    Some(banner(icon, level_color(level, cx), text, cx))
+    Some(alert("task-result", icon, level, text, cx))
 }
 
 fn render_app(report: &AppReport, cx: &Context<SymptomsPage>) -> impl IntoElement + use<> {
@@ -532,33 +551,38 @@ fn render_app(report: &AppReport, cx: &Context<SymptomsPage>) -> impl IntoElemen
         "Not a download, or macOS checked it before"
     };
     let result = if report.problems.is_empty() {
-        vec![banner(
+        vec![alert(
+            "complete-app",
             IconName::CircleCheck,
-            level_color(Level::Good, cx),
+            Level::Good,
             "Pumice found no problem. The app is complete, and its signature is valid.",
             cx,
         )]
     } else {
-        let color = level_color(Level::Problem, cx);
-        let problems = report.problems.iter();
+        let problems = report.problems.iter().enumerate();
         problems
-            .map(|problem| banner(IconName::CircleAlert, color, problem.to_string(), cx))
+            .map(|(index, problem)| {
+                alert(
+                    ("app-problem", index),
+                    IconName::CircleAlert,
+                    Level::Problem,
+                    problem.to_string(),
+                    cx,
+                )
+            })
             .collect()
     };
     v_flex()
         .gap_4()
-        .child(facts(
-            [
-                ("App", SharedString::from(report.name.clone())),
-                (
-                    "Version",
-                    version.map_or_else(|| "Not available".into(), Into::into),
-                ),
-                ("Signer", format::signer(&report.signer).into()),
-                ("Origin", origin.into()),
-                ("Path", format::path(&report.path).into()),
-            ],
-            cx,
-        ))
+        .child(facts([
+            ("App", SharedString::from(report.name.clone())),
+            (
+                "Version",
+                version.map_or_else(|| "Not available".into(), Into::into),
+            ),
+            ("Signer", format::signer(&report.signer).into()),
+            ("Origin", origin.into()),
+            ("Path", format::path(&report.path).into()),
+        ]))
         .child(v_flex().gap_2().children(result))
 }

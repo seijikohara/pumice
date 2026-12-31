@@ -6,7 +6,10 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window,
-    component::{ActiveTheme as _, Sizable as _, StyledExt as _, button::Button, h_flex, v_flex},
+    component::{
+        ActiveTheme as _, Sizable as _, StyledExt as _, button::Button, collapsible::Collapsible,
+        h_flex, v_flex,
+    },
     div,
     prelude::FluentBuilder as _,
     px, relative,
@@ -24,7 +27,7 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            Placeholder, banner, caption, code, commands, disclosure, facts, reading, scroll_area,
+            alert, caption, code, commands, disclosure, empty, facts, reading, scroll_area,
         },
     },
 };
@@ -259,6 +262,9 @@ impl HistoryPage {
         );
     }
 
+    /// Shows an operation. Its details open below the row.
+    ///
+    /// The component `DataTable` gives all rows one height, so a row cannot open.
     fn render_entry(&self, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let id = entry.id;
         let is_open = self.open.contains(&id);
@@ -281,60 +287,58 @@ impl HistoryPage {
                     this.confirm_undo(&undone, None, window, cx);
                 }))
         });
-        v_flex()
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(relative(title_share))
+                            .truncate()
+                            .font_medium()
+                            .child(entry.title.clone()),
+                    )
+                    .children(summary.map(|text| caption(text, cx).flex_1().min_w_0().truncate())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(text_width(RESULT_WIDTH))
+                    .text_color(color)
+                    .child(result),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(text_width(TIME_WIDTH))
+                    .text_right()
+                    .text_color(muted)
+                    .child(time.clone()),
+            );
+        let label = format!("{}, {result}, {time}", entry.title);
+        let button = disclosure(("entry", id), is_open, label, title, cx)
+            .flex_1()
+            .min_w_0()
+            .min_h_9()
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
+        Collapsible::new()
+            .open(is_open)
             .border_t_1()
             .border_color(theme.border)
             .child(
-                h_flex()
-                    .py_1()
-                    .gap_2()
-                    .child(
-                        disclosure(("entry", id), is_open, cx)
-                            .aria_label(format!("{}, {result}, {time}", entry.title))
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_9()
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .max_w(relative(title_share))
-                                            .truncate()
-                                            .font_medium()
-                                            .child(entry.title.clone()),
-                                    )
-                                    .children(summary.map(|text| {
-                                        caption(text, cx).flex_1().min_w_0().truncate()
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(text_width(RESULT_WIDTH))
-                                    .text_color(color)
-                                    .child(result),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(text_width(TIME_WIDTH))
-                                    .text_right()
-                                    .text_color(muted)
-                                    .child(time),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx))),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .w(text_width(UNDO_WIDTH))
-                            .justify_end()
-                            .children(undo),
-                    ),
+                h_flex().py_1().gap_2().child(button).child(
+                    h_flex()
+                        .flex_none()
+                        .w(text_width(UNDO_WIDTH))
+                        .justify_end()
+                        .children(undo),
+                ),
             )
             .when(is_open, |this| {
                 let items = match &entry.action {
@@ -344,7 +348,7 @@ impl HistoryPage {
                     }
                     _ => None,
                 };
-                this.child(details(entry, items, cx))
+                this.content(details(entry, items, cx))
             })
             .into_any_element()
     }
@@ -475,7 +479,7 @@ fn details(entry: &Entry, items: Option<AnyElement>, cx: &App) -> impl IntoEleme
         .pt_1()
         .pb_4()
         .gap_3()
-        .child(facts(lines, cx))
+        .child(facts(lines))
         .children(items)
         .children(commands)
         .children(output)
@@ -488,19 +492,22 @@ impl Render for HistoryPage {
         let reading_of_history = self.model.read(cx).history();
         let Some(history) = reading_of_history.value().cloned() else {
             return page.child(match reading_of_history.failure() {
-                Some(failure) => {
-                    Placeholder::new(IconName::RotateCcwClock, "Pumice cannot read the history")
-                        .explanation(failure.clone())
-                        .render(cx)
-                }
-                None => reading("Reading the history…", cx),
+                Some(failure) => empty(
+                    IconName::RotateCcwClock,
+                    "Pumice cannot read the history",
+                    failure.clone(),
+                )
+                .into_any_element(),
+                None => reading("Reading the history…", cx).into_any_element(),
             });
         };
         let damage: Vec<AnyElement> = damage(&history)
             .into_iter()
-            .map(|text| {
-                let color = level_color(Level::Attention, cx);
-                banner(IconName::TriangleAlert, color, text, cx).into_any_element()
+            .enumerate()
+            .map(|(index, text)| {
+                let level = Level::Attention;
+                alert(("damage", index), IconName::TriangleAlert, level, text, cx)
+                    .into_any_element()
             })
             .collect();
         let file = history.damaged_files.last().cloned().map(|file| {
@@ -521,16 +528,16 @@ impl Render for HistoryPage {
                 .children(file)
         });
         if history.entries.is_empty() {
-            let placeholder = Placeholder::new(IconName::RotateCcwClock, "No operations yet")
-                .explanation(
-                    "Pumice lists each change here, with its command, its result, and the way back.",
-                )
-                .render(cx);
+            let explanation = empty(
+                IconName::RotateCcwClock,
+                "No operations yet",
+                "Pumice lists each change here, with its command, its result, and the way back.",
+            );
             return page.child(
                 v_flex()
                     .size_full()
                     .children(notices.map(|notices| notices.p_6()))
-                    .child(div().flex_1().min_h_0().child(placeholder)),
+                    .child(div().flex_1().min_h_0().child(explanation)),
             );
         }
         let entries: Vec<AnyElement> = history

@@ -43,7 +43,6 @@ icons![
     CircleCheck,
     CircleQuestionMark,
     Command,
-    Copy,
     ExternalLink,
     FolderOpen,
     Layers,
