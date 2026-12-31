@@ -5,9 +5,10 @@ use std::collections::HashSet;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window,
+    StyleRefinement, Styled as _, Subscription, Window,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, button::Button, h_flex, v_flex,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, accordion::Accordion, button::Button,
+        h_flex, v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -21,7 +22,7 @@ use crate::{
     model::{Destination, Health, Model, Page},
     theme::{BODY, TITLE, level_color, text_width},
     ui::{
-        elements::{caption, disclosure, empty, paragraph, properties, reading, scroll_area},
+        elements::{caption, empty, paragraph, properties, reading, scroll_area},
         system::System,
     },
 };
@@ -122,13 +123,6 @@ impl HealthPage {
         }
     }
 
-    fn toggle(&mut self, subject: Subject, cx: &mut Context<Self>) {
-        if !self.open.remove(&subject) {
-            self.open.insert(subject);
-        }
-        cx.notify();
-    }
-
     /// Shows a check that needs a step, or whose value is missing.
     fn render_open_check(&self, check: &Check, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
@@ -193,46 +187,58 @@ impl HealthPage {
         Some(h_flex().pt_2().child(button).into_any_element())
     }
 
-    /// Shows a good check in one line. A click shows the explanation.
-    fn render_good_check(&self, check: &Check, cx: &mut Context<Self>) -> AnyElement {
-        let is_open = self.open.contains(&check.subject);
-        let subject = check.subject;
-        let color = level_color(check.level, cx);
-        v_flex()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                disclosure(check.title, is_open, cx)
-                    .aria_label(format!("{}: {}", check.title, check.value))
-                    .h_9()
-                    .pr_0()
-                    .child(Icon::new(level_icon(check.level)).small().text_color(color))
-                    .child(div().flex_1().child(check.title))
-                    .child(
-                        div()
-                            .w(text_width(VALUE_WIDTH))
-                            .text_right()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(check.value.clone()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(subject, cx))),
-            )
-            .when(is_open, |this| {
-                this.child(paragraph(check.reason.clone()).pl_12().pb_3())
+    /// Shows the good checks in one line each. A click shows the explanation.
+    fn render_good_checks(&self, checks: &[Check], cx: &mut Context<Self>) -> impl IntoElement {
+        let subjects: Vec<Subject> = checks.iter().map(|check| check.subject).collect();
+        let list = Accordion::new("good-checks")
+            .multiple(true)
+            .h_auto()
+            .on_toggle_click(cx.listener(move |this, open: &[usize], _, cx| {
+                this.open = open.iter().map(|&index| subjects[index]).collect();
+                cx.notify();
+            }));
+        let muted = cx.theme().muted_foreground;
+        checks.iter().fold(list, |list, check| {
+            let color = level_color(check.level, cx);
+            let title = h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(Icon::new(level_icon(check.level)).small().text_color(color))
+                .child(div().flex_1().min_w_0().child(check.title))
+                .child(
+                    div()
+                        .max_w(text_width(VALUE_WIDTH))
+                        .text_right()
+                        .font_normal()
+                        .text_color(muted)
+                        .child(check.value.clone()),
+                );
+            let is_open = self.open.contains(&check.subject);
+            list.item(|item| {
+                item.open(is_open)
+                    .title(title)
+                    .accessibility_label(format!("{}: {}", check.title, check.value))
+                    .text_size(BODY)
+                    .content_style(StyleRefinement::default().pl_9().pb_3())
+                    .child(paragraph(check.reason.clone()))
             })
-            .into_any_element()
+        })
     }
 
     fn render_checks(&self, health: &Health, cx: &mut Context<Self>) -> impl IntoElement {
         let (level, title) = summary(&health.checks);
-        let mut rows = Vec::new();
-        for check in &health.checks {
-            rows.push(if check.level == Level::Good {
-                self.render_good_check(check, cx)
-            } else {
-                self.render_open_check(check, cx)
-            });
-        }
+        let (good, other): (Vec<Check>, Vec<Check>) = health
+            .checks
+            .iter()
+            .cloned()
+            .partition(|check| check.level == Level::Good);
+        let other: Vec<AnyElement> = other
+            .iter()
+            .map(|check| self.render_open_check(check, cx))
+            .collect();
+        let good =
+            (!good.is_empty()).then(|| self.render_good_checks(&good, cx).into_any_element());
         v_flex()
             .flex_1()
             .min_w_0()
@@ -268,8 +274,8 @@ impl HealthPage {
                             )),
                     ),
             )
-            .children(rows)
-            .child(div().border_t_1().border_color(cx.theme().border))
+            .children(other)
+            .children(good)
     }
 
     /// Shows which Mac this is.

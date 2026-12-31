@@ -160,6 +160,17 @@ impl<'a> TestApp<'a> {
         panic!("the Tab key reaches no {role}");
     }
 
+    /// Returns whether a control shows its details.
+    fn is_open(&mut self, id: impl Into<ElementId>) -> bool {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(id).expanded()
+            })
+            .unwrap()
+            .expect("the control announces its state")
+    }
+
     fn show(&mut self, destination: Destination) {
         let shell = self.shell.clone();
         self.cx
@@ -262,6 +273,38 @@ fn a_task_runs_only_after_the_button(cx: &mut TestAppContext) {
     assert_eq!(app.mac.calls().last().unwrap(), "run Restart the Dock");
     app.click("solved");
     assert!(!app.has("solved"));
+}
+
+#[gpui_kit::test]
+fn a_symptom_shows_one_step_at_a_time(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Symptom("icon"));
+    let (first, second) = (("trigger", 0_usize), ("trigger", 1_usize));
+    assert!(app.is_open(first) && !app.is_open(second));
+    app.click(second);
+    assert!(!app.is_open(first) && app.is_open(second));
+    app.click("run");
+    assert_eq!(app.mac.calls(), ["run Restart the Dock"]);
+    app.click(first);
+    for key in ["space", "enter"] {
+        app.press(key);
+        assert!(!app.is_open(first), "{key}");
+        app.press(key);
+        assert!(app.is_open(first), "{key}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_good_check_shows_its_explanation(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let (first, second) = (("trigger", 0_usize), ("trigger", 1_usize));
+    assert!(!app.is_open(first));
+    app.click(first);
+    app.press("tab");
+    app.press("space");
+    assert!(app.is_open(first) && app.is_open(second));
+    app.press("enter");
+    assert!(app.is_open(first) && !app.is_open(second));
 }
 
 #[gpui_kit::test]

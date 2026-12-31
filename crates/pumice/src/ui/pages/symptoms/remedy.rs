@@ -2,9 +2,10 @@
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+        accordion::Accordion,
         button::{Button, ButtonVariants as _},
         h_flex,
         spinner::Spinner,
@@ -27,14 +28,15 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            administrator_note, alert, badge, caption, code, commands, disclosure, facts,
-            paragraph, sources,
+            administrator_note, alert, badge, caption, code, commands, facts, paragraph, sources,
         },
     },
 };
 
 const OUTPUT_HEIGHT: f32 = 200.;
 const NUMBER_SIZE: f32 = 22.;
+/// The space before the content of a step, which starts below the name of the step.
+const STEP_INDENT: f32 = 42.;
 
 /// The name of a remedy, and what it does to the Mac.
 fn describe(remedy: Remedy) -> (&'static str, Impact) {
@@ -55,60 +57,71 @@ impl SymptomsPage {
         symptom: &'static Symptom,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_narrow = self.is_narrow;
-        let steps = symptom.remedies.iter().enumerate().map(|(index, &remedy)| {
+        let steps = Accordion::new("remedies")
+            .h_auto()
+            .on_toggle_click(cx.listener(|this, open: &[usize], _, cx| {
+                this.open = open.first().copied();
+                this.answer = None;
+                cx.notify();
+            }));
+        let remedies = symptom.remedies.iter().enumerate();
+        remedies.fold(steps, |steps, (index, &remedy)| {
+            let next = symptom.remedies.get(index + 1);
+            let content = self.render_remedy(remedy, next, index, cx);
             let is_open = self.open == Some(index);
-            let (title, impact) = describe(remedy);
-            let theme = cx.theme();
-            let number = div()
-                .flex_none()
-                .size(px(NUMBER_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .text_size(CAPTION)
-                .font_semibold()
-                .map(|this| {
-                    if is_open {
-                        this.bg(theme.primary).text_color(theme.primary_foreground)
-                    } else {
-                        this.bg(theme.muted).text_color(theme.muted_foreground)
-                    }
-                })
-                .child((index + 1).to_string());
-            let variant = match impact {
-                Impact::Deletes => TagVariant::Warning,
-                _ => TagVariant::Secondary,
-            };
-            v_flex()
-                .border_t_1()
-                .border_color(theme.border)
-                .py_1()
-                .child(
-                    disclosure(("remedy", index), is_open, cx)
-                        .aria_label(format!("Step {}: {title}", index + 1))
-                        .h_10()
-                        .child(number)
-                        .child(div().flex_1().min_w_0().font_semibold().child(title))
-                        // The explanation of the step names the effect, too.
-                        .when(!is_narrow, |this| {
-                            this.child(badge(impact_label(impact), variant))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(index, cx))),
-                )
-                .when(is_open, |this| {
-                    this.child(div().pl_12().pt_1().pb_4().child(self.render_remedy(
-                        remedy,
-                        symptom.remedies.get(index + 1),
-                        index,
-                        cx,
-                    )))
-                })
-                .into_any_element()
-        });
-        let steps: Vec<AnyElement> = steps.collect();
-        v_flex().children(steps)
+            let title = self.render_title(index, remedy, is_open, cx);
+            steps.item(|item| {
+                item.open(is_open)
+                    .title(title)
+                    .accessibility_label(format!("Step {}: {}", index + 1, describe(remedy).0))
+                    .text_size(BODY)
+                    .content_style(StyleRefinement::default().pl(px(STEP_INDENT)).pb_4())
+                    .child(content)
+            })
+        })
+    }
+
+    /// Shows the number of a step, its name, and its effect.
+    fn render_title(
+        &self,
+        index: usize,
+        remedy: Remedy,
+        is_open: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (title, impact) = describe(remedy);
+        let theme = cx.theme();
+        let number = div()
+            .flex_none()
+            .size(px(NUMBER_SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_size(CAPTION)
+            .font_semibold()
+            .map(|this| {
+                if is_open {
+                    this.bg(theme.primary).text_color(theme.primary_foreground)
+                } else {
+                    this.bg(theme.muted).text_color(theme.muted_foreground)
+                }
+            })
+            .child((index + 1).to_string());
+        let variant = match impact {
+            Impact::Deletes => TagVariant::Warning,
+            _ => TagVariant::Secondary,
+        };
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(number)
+            .child(div().flex_1().min_w_0().font_semibold().child(title))
+            // The explanation of the step names the effect, too.
+            .when(!self.is_narrow, |this| {
+                this.child(badge(impact_label(impact), variant))
+            })
     }
 
     fn render_remedy(
