@@ -181,6 +181,15 @@ mod tests {
                         );
                     }
                 }
+                // The text and the surface of an alert use the same color.
+                for color in [theme.success, theme.warning, theme.danger] {
+                    let surface = composite(color.opacity(0.04), theme.background);
+                    let contrast = contrast(color, surface);
+                    assert!(
+                        contrast >= TEXT,
+                        "{appearance:?}: an alert has {contrast:.2}"
+                    );
+                }
                 assert!(contrast(theme.primary_foreground, theme.primary) >= TEXT);
                 assert!(contrast(theme.danger_foreground, theme.danger) >= TEXT);
                 for number in 0..STONE_COUNT {

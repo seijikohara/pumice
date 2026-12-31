@@ -6,6 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
@@ -19,7 +20,7 @@ use gpui_kit::{
     div, relative,
 };
 
-use pumice_core::Source;
+use pumice_core::{Level, Source};
 
 use crate::{
     assets::IconName,
@@ -248,7 +249,35 @@ pub fn administrator_note(cx: &App) -> Div {
         .child(caption("macOS asks for an administrator", cx))
 }
 
-/// Shows an important state with its icon. The text must also name the state.
+/// Shows an important state. The text must also name the state.
+pub fn alert(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    level: Level,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Alert {
+    let variant = match level {
+        Level::Good => AlertVariant::Success,
+        Level::Unknown => AlertVariant::Default,
+        Level::Attention => AlertVariant::Warning,
+        Level::Problem => AlertVariant::Error,
+    };
+    Alert::new(id, text.into())
+        .with_variant(variant)
+        .icon(Icon::new(icon))
+        .banner()
+        .small()
+        .flex_none()
+        .rounded(cx.theme().radius)
+        .text_size(BODY)
+        .line_height(relative(1.5))
+}
+
+/// Shows an important state with its buttons. The text must also name the state.
+///
+/// The component `Alert` accepts only a text as its content, so a message with
+/// buttons cannot use the component.
 pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) -> Div {
     h_flex()
         .flex_none()

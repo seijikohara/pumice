@@ -24,7 +24,7 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            banner, caption, code, commands, disclosure, empty, facts, reading, scroll_area,
+            alert, caption, code, commands, disclosure, empty, facts, reading, scroll_area,
         },
     },
 };
@@ -499,9 +499,11 @@ impl Render for HistoryPage {
         };
         let damage: Vec<AnyElement> = damage(&history)
             .into_iter()
-            .map(|text| {
-                let color = level_color(Level::Attention, cx);
-                banner(IconName::TriangleAlert, color, text, cx).into_any_element()
+            .enumerate()
+            .map(|(index, text)| {
+                let level = Level::Attention;
+                alert(("damage", index), IconName::TriangleAlert, level, text, cx)
+                    .into_any_element()
             })
             .collect();
         let file = history.damaged_files.last().cloned().map(|file| {

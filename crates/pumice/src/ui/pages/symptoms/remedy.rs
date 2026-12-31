@@ -27,7 +27,7 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            administrator_note, badge, banner, caption, code, commands, disclosure, facts,
+            administrator_note, alert, badge, caption, code, commands, disclosure, facts,
             paragraph, sources,
         },
     },
@@ -365,9 +365,10 @@ impl SymptomsPage {
             )
             .children(report.map(|report| render_app(&report, cx)))
             .children(failure.map(|failure| {
-                banner(
+                alert(
+                    "app-failure",
                     IconName::CircleAlert,
-                    level_color(Level::Problem, cx),
+                    Level::Problem,
                     failure,
                     cx,
                 )
@@ -381,9 +382,10 @@ impl SymptomsPage {
         let (files, failure) = (search.value().cloned(), search.failure().cloned());
         let result = files.map(|files| {
             if files.is_empty() {
-                return banner(
+                return alert(
+                    "readable-preferences",
                     IconName::CircleCheck,
-                    level_color(Level::Good, cx),
+                    Level::Good,
                     "Every preferences file is readable.",
                     cx,
                 )
@@ -419,9 +421,10 @@ impl SymptomsPage {
             )
             .children(result)
             .children(failure.map(|failure| {
-                banner(
+                alert(
+                    "preferences-failure",
                     IconName::CircleAlert,
-                    level_color(Level::Problem, cx),
+                    Level::Problem,
                     failure,
                     cx,
                 )
@@ -522,7 +525,7 @@ fn render_result(
             ),
         },
     };
-    Some(banner(icon, level_color(level, cx), text, cx))
+    Some(alert("task-result", icon, level, text, cx))
 }
 
 fn render_app(report: &AppReport, cx: &Context<SymptomsPage>) -> impl IntoElement + use<> {
@@ -533,17 +536,25 @@ fn render_app(report: &AppReport, cx: &Context<SymptomsPage>) -> impl IntoElemen
         "Not a download, or macOS checked it before"
     };
     let result = if report.problems.is_empty() {
-        vec![banner(
+        vec![alert(
+            "complete-app",
             IconName::CircleCheck,
-            level_color(Level::Good, cx),
+            Level::Good,
             "Pumice found no problem. The app is complete, and its signature is valid.",
             cx,
         )]
     } else {
-        let color = level_color(Level::Problem, cx);
-        let problems = report.problems.iter();
+        let problems = report.problems.iter().enumerate();
         problems
-            .map(|problem| banner(IconName::CircleAlert, color, problem.to_string(), cx))
+            .map(|(index, problem)| {
+                alert(
+                    ("app-problem", index),
+                    IconName::CircleAlert,
+                    Level::Problem,
+                    problem.to_string(),
+                    cx,
+                )
+            })
             .collect()
     };
     v_flex()

@@ -25,7 +25,7 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            banner, caption, code, commands, disclosure, heading, icon_button, paragraph,
+            alert, banner, caption, code, commands, disclosure, heading, icon_button, paragraph,
             scroll_area,
         },
     },
@@ -139,9 +139,10 @@ impl DiskPage {
         let mut messages = Vec::new();
         if let Some(failure) = disk.failure() {
             messages.push(
-                banner(
+                alert(
+                    "measurement-failure",
                     IconName::CircleAlert,
-                    level_color(Level::Problem, cx),
+                    Level::Problem,
                     failure.clone(),
                     cx,
                 )
@@ -152,12 +153,17 @@ impl DiskPage {
         let Some(moved) = disk.moved().cloned() else {
             return messages;
         };
-        for failure in &moved.failures {
-            let color = level_color(Level::Problem, cx);
+        for (index, failure) in moved.failures.iter().enumerate() {
             messages.push(
-                banner(IconName::CircleAlert, color, failure.clone(), cx)
-                    .mb_2()
-                    .into_any_element(),
+                alert(
+                    ("move-failure", index),
+                    IconName::CircleAlert,
+                    Level::Problem,
+                    failure.clone(),
+                    cx,
+                )
+                .mb_2()
+                .into_any_element(),
             );
         }
         if moved.count == 0 {
@@ -409,9 +415,10 @@ impl DiskPage {
                 )
             }))
             .children(failure.map(|failure| {
-                banner(
+                alert(
+                    "clean-failure",
                     IconName::CircleAlert,
-                    level_color(Level::Problem, cx),
+                    Level::Problem,
                     failure,
                     cx,
                 )

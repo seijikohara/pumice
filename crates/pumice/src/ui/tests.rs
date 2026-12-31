@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 use futures_channel::mpsc;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, ElementId, Entity, ScrollDelta, SharedString,
-    TestAppContext, base::Root, component::WindowExt as _, point, px, size,
+    TestAppContext, VisualTestContext, base::Root, component::WindowExt as _, point, px, size,
     test::TestWindowExt as _,
 };
 use pumice_core::{Action, Level, SettingId, StartupState, TaskId, Value};
@@ -109,6 +109,31 @@ impl<'a> TestApp<'a> {
                 window.try_find(id).is_some()
             })
             .unwrap()
+    }
+
+    /// Returns what VoiceOver reads for the elements with a role. The text of an
+    /// alert is in its child.
+    fn accessible_texts(&mut self, role: &str) -> Vec<String> {
+        VisualTestContext::from_window(self.window, self.cx).simulate_accessibility_activation();
+        let tree = self.cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        });
+        let tree: serde_json::Value = serde_json::from_str(&tree.unwrap()).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap();
+        let text = |node: &serde_json::Value| {
+            let aria = &node["aria"];
+            let text = aria["label"].as_str().or(aria["value"].as_str());
+            text.map(ToOwned::to_owned)
+        };
+        nodes
+            .values()
+            .filter(|node| node["aria"]["role"] == role)
+            .filter_map(|node| {
+                let child = node["children"][0].as_str().map(|child| &nodes[child]);
+                text(node).or_else(|| child.and_then(text))
+            })
+            .collect()
     }
 
     fn show(&mut self, destination: Destination) {
@@ -256,6 +281,8 @@ fn a_failure_has_a_reason(cx: &mut TestAppContext) {
         };
         assert!(reason.contains("No matching processes"), "{reason}");
     });
+    let alerts = app.accessible_texts("Alert");
+    assert!(alerts[0].contains("No matching processes"), "{alerts:?}");
 }
 
 #[gpui_kit::test]
@@ -415,6 +442,8 @@ fn a_refused_search_has_a_reason(cx: &mut TestAppContext) {
         assert_eq!(disk.search_failure(&pumice_core::CARGO_TARGETS), None);
         assert!(disk.reports().is_empty());
     });
+    let alerts = app.accessible_texts("Alert");
+    assert!(alerts[0].contains("Library folder"), "{alerts:?}");
 }
 
 #[gpui_kit::test]

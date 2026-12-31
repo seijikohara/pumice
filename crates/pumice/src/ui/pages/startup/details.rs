@@ -14,9 +14,9 @@ use super::{StartupPage, texts};
 use crate::{
     assets::IconName,
     format,
-    theme::{BODY, TITLE, level_color},
+    theme::{BODY, TITLE},
     ui::{
-        elements::{banner, caption, code, paragraph},
+        elements::{alert, caption, code, paragraph},
         system::System,
     },
 };
@@ -71,9 +71,10 @@ impl StartupPage {
                 .on_click(move |_, _, cx| cx.reveal_path(&path))
         });
         let problem = item.problem.as_ref().map(|problem| {
-            banner(
+            alert(
+                "startup-problem",
                 IconName::TriangleAlert,
-                level_color(Level::Attention, cx),
+                Level::Attention,
                 format!("{}.", texts::problem(problem)),
                 cx,
             )
