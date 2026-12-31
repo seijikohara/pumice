@@ -148,11 +148,7 @@ fn way_back(entry: &Entry) -> String {
 fn result(entry: &Entry) -> (&'static str, Option<Level>) {
     match entry.outcome {
         Outcome::Running => ("Running", None),
-        // Pumice looks for the items of an interrupted move itself.
-        Outcome::Unknown if matches!(entry.action, Action::Trash { .. }) => {
-            ("Unknown", Some(Level::Attention))
-        }
-        Outcome::Unknown => ("Interrupted", Some(Level::Attention)),
+        Outcome::Unknown => ("Unknown", Some(Level::Attention)),
         Outcome::Done => ("Done", Some(Level::Good)),
         Outcome::Failed { .. } => ("Failed", Some(Level::Problem)),
         Outcome::Undone => ("Undone", None),
@@ -410,6 +406,20 @@ impl HistoryPage {
     }
 }
 
+/// Explains why the history contains no result. The app can have ended before the
+/// operation, or it could not write the result of a complete operation.
+fn unknown_result(action: &Action) -> &'static str {
+    match action {
+        Action::Trash { .. } => "Pumice did not find each item after the move.",
+        Action::Task { .. } | Action::Clean { .. } => {
+            "Pumice did not record the result. The command can be complete, because it can continue without Pumice."
+        }
+        Action::Setting { .. } | Action::Agent { .. } => {
+            "Pumice did not record the result. The change can be complete."
+        }
+    }
+}
+
 /// Shows the way back, the items, the commands, and the output.
 fn details(entry: &Entry, items: Option<AnyElement>, cx: &App) -> impl IntoElement + use<> {
     let mut lines = vec![("To return", SharedString::from(way_back(entry)))];
@@ -417,18 +427,7 @@ fn details(entry: &Entry, items: Option<AnyElement>, cx: &App) -> impl IntoEleme
         lines.insert(0, ("Reason", failure.to_owned().into()));
     }
     if entry.outcome == Outcome::Unknown {
-        let text = match entry.action {
-            Action::Trash { .. } => {
-                "Pumice ended during the move, and did not find each item later."
-            }
-            Action::Task { .. } | Action::Clean { .. } => {
-                "Pumice ended before the operation, so it does not know the result. The command can have continued without Pumice."
-            }
-            Action::Setting { .. } | Action::Agent { .. } => {
-                "Pumice ended before the operation, so it does not know the result."
-            }
-        };
-        lines.insert(0, ("Reason", text.into()));
+        lines.insert(0, ("Reason", unknown_result(&entry.action).into()));
     }
     if let Some(check) = check(entry) {
         lines.insert(1, ("To check", check.into()));
@@ -660,7 +659,11 @@ mod tests {
                 outcome: Outcome::Unknown,
                 ..done
             };
-            assert_eq!(result(&interrupted).0, "Interrupted");
+            // The operation can also be complete without a record of its result.
+            assert_eq!(result(&interrupted).0, "Unknown");
+            let reason = unknown_result(&interrupted.action);
+            assert!(reason.starts_with("Pumice did not record the result."));
+            assert!(!reason.contains("ended"), "{reason}");
             let text = check(&interrupted).unwrap();
             assert!(text.contains(expected), "{text}");
         }

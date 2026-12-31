@@ -133,7 +133,8 @@ pub enum Place {
 pub enum Outcome {
     /// The operation runs now.
     Running,
-    /// The app ended before the operation, so nobody knows the result.
+    /// The history contains no result. The app ended before the operation, or it could
+    /// not write the result.
     Unknown,
     /// The operation succeeded.
     Done,

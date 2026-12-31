@@ -410,8 +410,7 @@ Pumice writes each operation to the history before it starts, and adds the resul
 | **Running** | The operation is not complete. |
 | **Done** | The operation is complete. |
 | **Failed** | The operation failed, or you stopped it. The details contain the reason. |
-| **Interrupted** | Pumice ended before the operation, so it does not know the result. The line **To check** explains how to find out. |
-| **Unknown** | Pumice did not find each item after a move to the Trash. |
+| **Unknown** | Pumice did not record the result, or did not find each item after a move to the Trash. For all operations except a move, the line **To check** explains how to find out. |
 | **Undone** | You already undid the operation. |
 
 If Pumice ends during a move to the Trash, it looks for the items at the next start. The history then contains the items that moved.
