@@ -272,6 +272,12 @@ const OTHER: &[(&str, Act)] = &[
         scene.select("xcode-derived-data", 0..3)?;
         scene.show_large(Page::DiskSpace)
     }),
+    ("small-disk-focus", |scene| {
+        measure(scene)?;
+        scene.select("xcode-derived-data", 0..3)?;
+        scene.show_large(Page::DiskSpace)?;
+        scene.press("cmd-= cmd-= cmd-= shift-tab shift-tab shift-tab shift-tab")
+    }),
     ("small-settings", |scene| {
         scene.show_large(Page::HiddenSettings)
     }),
