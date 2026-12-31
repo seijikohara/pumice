@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        description_list::DescriptionList,
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
         switch::Switch,
@@ -27,8 +28,8 @@ use crate::{
 };
 
 const DESCRIPTION_WIDTH: f32 = 580.;
-/// The width of the names in the list of commands.
-const VALUE_WIDTH: f32 = 160.;
+/// The width of the names in the list of commands, with the space after them.
+const VALUE_WIDTH: f32 = 172.;
 /// The size of the mark next to a changed setting.
 const MARK: f32 = 6.;
 
@@ -236,6 +237,21 @@ fn details(state: &SettingState, cx: &Context<SettingsPage>) -> impl IntoElement
     };
     lines.push(("Visible", effect.into()));
     let choices = values::choices(setting);
+    let command_list = DescriptionList::horizontal()
+        .large()
+        .columns(1)
+        .bordered(false)
+        .label_width(text_width(VALUE_WIDTH));
+    let command_list = choices
+        .iter()
+        .enumerate()
+        .fold(command_list, |list, (index, choice)| {
+            let command = values::command(setting, values::stored(state, choice).as_ref());
+            let copy = SharedString::from(format!("copy-{}-{index}", setting.key));
+            let name = div().pt_1p5().text_size(BODY).child(choice.label);
+            let command = commands(copy, &[command], cx);
+            list.item(name.into_any_element(), command.into_any_element(), 1)
+        });
     v_flex()
         .pl_5()
         .pt_3()
@@ -245,27 +261,7 @@ fn details(state: &SettingState, cx: &Context<SettingsPage>) -> impl IntoElement
             v_flex()
                 .gap_1p5()
                 .child(caption("Pumice runs one of these commands", cx))
-                .children(choices.iter().enumerate().map(|(index, choice)| {
-                    let command = values::command(setting, values::stored(state, choice).as_ref());
-                    let copy = SharedString::from(format!("copy-{}-{index}", setting.key));
-                    h_flex()
-                        .items_start()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(text_width(VALUE_WIDTH))
-                                .pt_1p5()
-                                .text_size(BODY)
-                                .child(choice.label),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(commands(copy, &[command], cx)),
-                        )
-                })),
+                .child(command_list),
         )
         .child(sources(setting.sources, cx))
 }
