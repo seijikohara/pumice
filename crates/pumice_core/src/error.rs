@@ -26,6 +26,11 @@ pub enum Error {
     /// The user canceled the function.
     #[error("You canceled the operation")]
     Canceled,
+    /// Too many calls wait for the answer of the user to a question of macOS.
+    #[error(
+        "macOS waits for your answer to its question about the access to a folder. Answer the question, and try again"
+    )]
+    NoAnswer,
     /// A command printed something that this crate does not understand.
     #[error("The output of `{0}` has an unknown format. An update of Pumice can solve this")]
     UnknownOutput(String),

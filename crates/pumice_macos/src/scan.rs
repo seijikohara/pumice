@@ -20,9 +20,11 @@ use crate::{
         app_name, has_extension, is_app_data, is_hidden, is_in_cloud, is_library, is_package,
         owner, package_of, reason_against_part, reason_against_search, untouchable_folders,
     },
-    folder::{EntryKind, FolderEntry, FolderReader, open_folder, private_size},
+    folder::{
+        Content, ContentReader, EntryKind, FolderEntry, FolderReader, open_folder, private_size,
+    },
     parallel::{self, Deadline},
-    usage::{Reader, Tally, Usage, measure},
+    usage::{Tally, Usage, measure},
 };
 
 /// A file that marks a folder as a cache. Cargo writes it.
@@ -383,22 +385,39 @@ pub(crate) fn scan(
         return Ok(LocationReport::empty(location, LocationState::Missing));
     }
     let root = home.join(location.path);
-    match list(&root, location.parts) {
+    match content(&root, control)?.map(|content| list(&root, content, location.parts)) {
         Ok(found) => found.report(location, control),
         Err(error) => Ok(LocationReport::empty(location, error.into())),
     }
 }
 
+/// Reads one folder. A cancellation also works while macOS asks the user.
+fn content(folder: &Path, control: &Control) -> Result<io::Result<Content>, Error> {
+    let results = parallel::run(
+        vec![folder.to_owned()],
+        control,
+        &Deadline::default(),
+        |path: &PathBuf, reader: &mut ContentReader| reader.read(path),
+        |_, content, result: &mut Option<io::Result<Content>>, _| *result = Some(content),
+    )?;
+    let content = results.states.into_iter().flatten().next();
+    Ok(content.unwrap_or_else(|| Err(io::ErrorKind::Interrupted.into())))
+}
+
 /// Lists the parts of a location.
-fn list(root: &Path, parts: Parts) -> io::Result<Found> {
-    let folder = open_folder(root)?;
-    let metadata = folder.metadata()?;
-    let entries = FolderReader::new().read(&folder)?;
+fn list(root: &Path, content: Content, parts: Parts) -> Found {
+    let Content {
+        folder,
+        entries,
+        device,
+        file_id,
+    } = content;
     let mut found = Found::default();
     if parts == Parts::Whole {
-        let identity = Identity::from(&metadata);
+        let file = file_id;
+        let identity = Identity { device, file };
         found.folders.push((root.to_owned(), identity));
-        return Ok(found);
+        return found;
     }
     for entry in entries {
         let is_part = match parts {
@@ -422,18 +441,18 @@ fn list(root: &Path, parts: Parts) -> io::Result<Found> {
         }
         let path = root.join(&entry.name);
         match entry.kind {
-            EntryKind::File => found.add_file(path, metadata.dev(), &entry, &folder),
+            EntryKind::File => found.add_file(path, device, &entry, &folder),
             EntryKind::Folder => found.folders.push((
                 path,
                 Identity {
-                    device: metadata.dev(),
+                    device,
                     file: entry.file_id,
                 },
             )),
             EntryKind::Other => {}
         }
     }
-    Ok(found)
+    found
 }
 
 /// Searches a folder tree. The function decides about the entries of each folder,
@@ -443,37 +462,40 @@ fn search(
     roots: Vec<PathBuf>,
     control: &Control,
     deadline: &Deadline,
-    visit: impl Fn(&Path, &File, u64, &[FolderEntry], &mut Found) -> Vec<PathBuf> + Sync,
+    visit: impl Fn(&Path, &File, u64, &[FolderEntry], &mut Found) -> Vec<PathBuf>
+    + Send
+    + Sync
+    + 'static,
 ) -> Result<Found, Error> {
-    let states = parallel::run(
+    let results = parallel::run(
         roots,
         control,
-        |path: PathBuf, state: &mut Reader<Found>, more| {
-            if deadline.is_over() {
-                return;
+        deadline,
+        |path: &PathBuf, reader: &mut ContentReader| reader.read(path),
+        move |path, content, found: &mut Found, more| match content {
+            Ok(content) => {
+                let folder = &content.folder;
+                more.extend(visit(
+                    &path,
+                    folder,
+                    content.device,
+                    &content.entries,
+                    found,
+                ));
             }
-            let content = open_folder(&path).and_then(|folder| {
-                let entries = state.folders.read(&folder)?;
-                Ok((folder.metadata()?.dev(), folder, entries))
-            });
-            match content {
-                Ok((device, folder, entries)) => {
-                    more.extend(visit(&path, &folder, device, &entries, &mut state.result));
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    log::debug!("Cannot read {}: {error}", path.display());
-                    state.result.unreadable.add_unreadable();
-                }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                log::debug!("Cannot read {}: {error}", path.display());
+                found.unreadable.add_unreadable();
             }
         },
     )?;
     let mut found = Found::default();
-    for state in states {
-        found.files.extend(state.result.files);
-        found.folders.extend(state.result.folders);
-        found.unreadable.merge(state.result.unreadable);
-        found.is_shortened |= state.result.is_shortened;
+    for state in results.states {
+        found.files.extend(state.files);
+        found.folders.extend(state.folders);
+        found.unreadable.merge(state.unreadable);
+        found.is_shortened |= state.is_shortened;
     }
     Ok(found)
 }
@@ -526,16 +548,17 @@ pub(crate) fn find_cargo_targets(
     roots: &[PathBuf],
     control: &Control,
 ) -> Result<LocationReport, Error> {
+    let own_home = home.to_owned();
     let found = search(
         resolve_roots(home, roots)?,
         control,
         &Deadline::default(),
-        |path, _, device, entries, found| {
+        move |path, _, device, entries, found| {
             let is_project = entries
                 .iter()
                 .any(|entry| entry.kind == EntryKind::File && entry.name == CARGO_MANIFEST);
             // Many tools put the worktrees of a project into a hidden folder.
-            subfolders(home, path, entries, true)
+            subfolders(&own_home, path, entries, true)
                 .filter_map(|entry| {
                     let folder = path.join(&entry.name);
                     if is_project
@@ -586,64 +609,69 @@ pub(crate) fn find_large_files(
         }
     }
     let untouchable: Vec<PathBuf> = untouchable_folders(home).map(|(path, _)| path).collect();
-    let belongs_to_app = |path: &Path| includes_apps && is_app_data(home, path);
+    // The threads of the search can stay after its end, so they need their own values.
+    let own_home = home.to_owned();
+    let belongs_to_app = move |path: &Path| includes_apps && is_app_data(&own_home, path);
     let deadline = Deadline::after(limits.time);
-    let visit = |path: &Path, handle: &File, device, entries: &[FolderEntry], found: &mut Found| {
-        // Another part of Pumice shows the caches.
-        if !belongs_to_app(path) && entries.iter().any(|entry| entry.name == CACHE_MARK) {
-            return Vec::new();
-        }
-        let mut large = entries
-            .iter()
-            .filter(|entry| {
-                entry.kind == EntryKind::File
-                    && entry.allocated >= min_size
-                    && (includes_apps || !is_hidden(&entry.name))
-            })
-            .peekable();
-        // An app can mark a folder without an extension as a package.
-        let package = large.peek().and_then(|_| package_of(home, path));
-        if let Some(package) = package {
-            match fs::symlink_metadata(&package) {
-                Ok(metadata) => found.folders.push((package, Identity::from(&metadata))),
-                Err(error) => log::warn!("Cannot read {}: {error}", package.display()),
+    let own_home = home.to_owned();
+    let is_app = belongs_to_app.clone();
+    let visit =
+        move |path: &Path, handle: &File, device, entries: &[FolderEntry], found: &mut Found| {
+            // Another part of Pumice shows the caches.
+            if !is_app(path) && entries.iter().any(|entry| entry.name == CACHE_MARK) {
+                return Vec::new();
             }
-            return Vec::new();
-        }
-        for entry in large {
-            found.add_file(path.join(&entry.name), device, entry, handle);
-        }
-        let personal = subfolders(home, path, entries, false).map(|entry| (entry, false));
-        let apps = entries.iter().filter(|entry| is_enterable(entry));
-        let apps = apps.filter(|entry| belongs_to_app(&path.join(&entry.name)));
-        let apps = apps.map(|entry| (entry, true));
-        let is_personal = !belongs_to_app(path);
-        let subfolders = personal
-            .filter(|_| is_personal)
-            .chain(apps)
-            .filter(|(entry, _)| !is_library(&entry.name))
-            .filter_map(|(entry, is_app)| {
-                let folder = path.join(&entry.name);
-                if !is_app && untouchable.contains(&folder) {
-                    None
-                } else if entry.name.as_encoded_bytes().contains(&b'.') && is_package(&folder) {
-                    let file = entry.file_id;
-                    found.folders.push((folder, Identity { device, file }));
-                    None
-                } else {
-                    Some(folder)
+            let mut large = entries
+                .iter()
+                .filter(|entry| {
+                    entry.kind == EntryKind::File
+                        && entry.allocated >= min_size
+                        && (includes_apps || !is_hidden(&entry.name))
+                })
+                .peekable();
+            // An app can mark a folder without an extension as a package.
+            let package = large.peek().and_then(|_| package_of(&own_home, path));
+            if let Some(package) = package {
+                match fs::symlink_metadata(&package) {
+                    Ok(metadata) => found.folders.push((package, Identity::from(&metadata))),
+                    Err(error) => log::warn!("Cannot read {}: {error}", package.display()),
                 }
-            })
-            .collect();
-        found.shorten(limits, belongs_to_app);
-        subfolders
-    };
+                return Vec::new();
+            }
+            for entry in large {
+                found.add_file(path.join(&entry.name), device, entry, handle);
+            }
+            let personal = subfolders(&own_home, path, entries, false).map(|entry| (entry, false));
+            let apps = entries.iter().filter(|entry| is_enterable(entry));
+            let apps = apps.filter(|entry| is_app(&path.join(&entry.name)));
+            let apps = apps.map(|entry| (entry, true));
+            let is_personal = !is_app(path);
+            let subfolders = personal
+                .filter(|_| is_personal)
+                .chain(apps)
+                .filter(|(entry, _)| !is_library(&entry.name))
+                .filter_map(|(entry, is_app_folder)| {
+                    let folder = path.join(&entry.name);
+                    if !is_app_folder && untouchable.contains(&folder) {
+                        None
+                    } else if entry.name.as_encoded_bytes().contains(&b'.') && is_package(&folder) {
+                        let file = entry.file_id;
+                        found.folders.push((folder, Identity { device, file }));
+                        None
+                    } else {
+                        Some(folder)
+                    }
+                })
+                .collect();
+            found.shorten(limits, &is_app);
+            subfolders
+        };
     let mut found = search(roots, control, &deadline, visit)?;
     // Two parts of a package lead to the same folder.
     found.folders.sort_by(|(a, _), (b, _)| a.cmp(b));
     found.folders.dedup();
     // Each thread kept its own number of packages.
-    found.shorten(limits, belongs_to_app);
+    found.shorten(limits, &belongs_to_app);
     let closed_parts = found.measure_folders(min_size, control, &deadline)?;
     let unreadable = closed_parts + found.unreadable.clone().usage().unreadable;
     let (personal, apps) = found.split(limits.files, belongs_to_app);

@@ -270,7 +270,7 @@ The option is off by default, and Pumice does not store it. The files are in the
 - To see a file, click the button with the folder behind its name. The Finder opens.
 - Some caches have their own row in the list. Pumice counts a file in two rows once.
 
-A search ends after 5 minutes. It lists at most the 10,000 largest files of your own, and as many of apps and tools.
+A search ends after 5 minutes, also if macOS still waits for your answer to a question about the access. It lists at most the 10,000 largest files of your own, and as many of apps and tools.
 A message above the buttons explains why files can be missing in the list:
 
 - **Limit:** The search ended before it read all folders. Select a folder to search a smaller part. The list does not contain a document with many files if its size is not complete.
@@ -512,6 +512,7 @@ It sends nothing to anyone. The [README](../README.md#privacy) describes the con
 | **… is not a direct part of its folder, so Pumice did not touch it.** | Measure the folder again. If the message stays, a part of the path is a link. Remove the item in the Finder. |
 | **… did not move to the Trash.** | Read the reason behind the message. Quit the app that uses the item, and try again. |
 | **Pumice does not search … for large files.** | The folder contains the data of an app or a tool. Follow the advice in the message, or select another folder. To see its files, select **Include the Library folder and hidden folders**. |
+| **macOS waits for your answer to its question about the access to a folder.** | Answer the question of macOS, and start the function again. |
 | **Pumice could not read …, so files can be missing in the list.** | [Give Full Disk Access](#give-full-disk-access) to Pumice, and search again. |
 | **The search ended at its limit, so files are missing in the list.** | Click **Select a folder…**, and search a smaller part of your home folder. |
 | **Pumice does not move this item to the Trash.** | The item belongs to an app or a tool. Follow the advice in the message. |

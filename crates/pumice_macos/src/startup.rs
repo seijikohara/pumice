@@ -14,7 +14,12 @@ use pumice_core::{
     StartupProblem, StartupState, is_apple_label, parse_login_items, service_file,
 };
 
-use crate::{command::Invocation, parallel, signature::signer, system};
+use crate::{
+    command::Invocation,
+    parallel::{self, Deadline},
+    signature::signer,
+    system,
+};
 
 pub(crate) const LAUNCHCTL: &str = "/bin/launchctl";
 /// The start of the answer of launchd for a service that it did not load.
@@ -264,11 +269,14 @@ fn add_signers(items: &mut [StartupItem], control: &Control) -> Result<(), Error
     let signers: HashMap<PathBuf, Signer> = parallel::run(
         programs,
         control,
-        |program, signers: &mut Vec<(PathBuf, Signer)>, _| match signer(&program) {
+        &Deadline::default(),
+        |program: &PathBuf, (): &mut ()| signer(program),
+        |program, signer, signers: &mut Vec<(PathBuf, Signer)>, _| match signer {
             Ok(signer) => signers.push((program, signer)),
             Err(error) => log::warn!("Cannot read a signature: {error}"),
         },
     )?
+    .states
     .into_iter()
     .flatten()
     .collect();

@@ -10,7 +10,7 @@ use std::{
 use pumice_core::{Control, Error};
 
 use crate::{
-    folder::{EntryKind, FolderEntry, FolderReader, never_download, open_folder, private_size},
+    folder::{Content, ContentReader, EntryKind, FolderEntry, private_size},
     parallel::{self, Deadline},
 };
 
@@ -180,22 +180,6 @@ fn count(map: &mut HashMap<u64, Shared>, key: u64, blocks: Blocks, total: u32, s
         .seen += seen;
 }
 
-/// The state of a thread that reads folders.
-pub(crate) struct Reader<T> {
-    pub folders: FolderReader,
-    pub result: T,
-}
-
-impl<T: Default> Default for Reader<T> {
-    fn default() -> Self {
-        never_download();
-        Self {
-            folders: FolderReader::new(),
-            result: T::default(),
-        }
-    }
-}
-
 /// Measures folders. The result has the same order.
 ///
 /// The scan follows no symbolic link, and it stays on the disk of each folder. After
@@ -207,18 +191,16 @@ pub(crate) fn measure(
 ) -> Result<Vec<Tally>, Error> {
     let mut tallies = vec![Tally::default(); folders.len()];
     let jobs = folders.into_iter().enumerate().collect();
-    let states = parallel::run(
+    let results = parallel::run(
         jobs,
         control,
-        |(index, path): (usize, PathBuf), state: &mut Reader<HashMap<usize, Tally>>, more| {
-            let tally = state.result.entry(index).or_default();
-            if deadline.is_over() {
-                tally.is_partial = true;
-                return;
-            }
-            let folder = open_folder(&path);
-            let entries = folder.and_then(|folder| Ok((state.folders.read(&folder)?, folder)));
-            let (entries, folder) = match entries {
+        deadline,
+        |(_, path): &(usize, PathBuf), reader: &mut ContentReader| reader.read(path),
+        |(index, path), content, tallies: &mut HashMap<usize, Tally>, more| {
+            let tally = tallies.entry(index).or_default();
+            let Content {
+                folder, entries, ..
+            } = match content {
                 Ok(content) => content,
                 // Another program can delete a folder during the scan.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return,
@@ -239,8 +221,11 @@ pub(crate) fn measure(
             }
         },
     )?;
-    for (index, tally) in states.into_iter().flat_map(|state| state.result) {
+    for (index, tally) in results.states.into_iter().flatten() {
         tallies[index].merge(tally);
+    }
+    for (index, _) in results.left {
+        tallies[index].is_partial = true;
     }
     Ok(tallies)
 }

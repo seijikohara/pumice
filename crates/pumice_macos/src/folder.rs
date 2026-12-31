@@ -9,7 +9,7 @@ use std::{
         fd::AsRawFd as _,
         unix::{
             ffi::{OsStrExt as _, OsStringExt as _},
-            fs::OpenOptionsExt as _,
+            fs::{MetadataExt as _, OpenOptionsExt as _},
         },
     },
     path::Path,
@@ -178,6 +178,40 @@ impl FolderReader {
     }
 }
 
+/// An open folder with its entries.
+pub(crate) struct Content {
+    pub folder: File,
+    pub entries: Vec<FolderEntry>,
+    pub device: u64,
+    pub file_id: u64,
+}
+
+/// Opens and reads folders in one thread, without a download.
+pub(crate) struct ContentReader(FolderReader);
+
+impl Default for ContentReader {
+    fn default() -> Self {
+        never_download();
+        Self(FolderReader::new())
+    }
+}
+
+impl ContentReader {
+    /// Opens a folder, and reads its entries. macOS can ask the user first. The call then
+    /// waits for the answer.
+    pub fn read(&mut self, path: &Path) -> io::Result<Content> {
+        let folder = open_folder(path)?;
+        let entries = self.0.read(&folder)?;
+        let metadata = folder.metadata()?;
+        Ok(Content {
+            folder,
+            entries,
+            device: metadata.dev(),
+            file_id: metadata.ino(),
+        })
+    }
+}
+
 /// Reads the fields of an entry in the order of the kernel.
 struct Fields<'a>(&'a [u8]);
 
@@ -308,11 +342,7 @@ pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        os::unix::fs::{MetadataExt as _, symlink},
-        process::Command,
-    };
+    use std::{fs, os::unix::fs::symlink, process::Command};
 
     use super::*;
 
