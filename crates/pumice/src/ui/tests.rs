@@ -461,8 +461,10 @@ fn a_tool_cleans_its_own_folder(cx: &mut TestAppContext) {
     app.click("measure");
     // The Trash does not receive this data, so nothing selects it.
     assert!(!app.has("select-pnpm-store"));
+    assert!(!app.is_open("open-pnpm-store"));
     let shell = app.shell.clone();
     shell.update(app.cx, |shell, cx| shell.reveal("pnpm-store", cx));
+    assert!(app.is_open("open-pnpm-store"));
     // The Return key cancels an operation without a way back.
     app.click("clean-pnpm-store");
     app.press("enter");
@@ -730,7 +732,9 @@ fn an_item_of_a_move_returns_alone(cx: &mut TestAppContext) {
     for _ in 0..4 {
         app.press("tab");
     }
+    assert!(!app.is_open(("entry", 3_u64)));
     app.press("space");
+    assert!(app.is_open(("entry", 3_u64)));
     // The third item is already at its original place.
     assert!(app.has("undo-3-0"));
     assert!(!app.has("undo-3-2"));

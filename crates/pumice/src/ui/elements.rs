@@ -125,33 +125,40 @@ pub fn paragraph(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// Returns the first line of a part that the user can open. The caller adds the
-/// other elements and the click handler.
-pub fn disclosure(id: impl Into<ElementId>, is_open: bool, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let (hover, active) = (theme.list_hover, theme.muted);
+/// Returns the button that opens and closes the content of a `Collapsible`. The
+/// button shows `content`. The caller adds the click handler.
+///
+/// An `Accordion` cannot replace a row with a second control, because its whole
+/// header is one button.
+pub fn disclosure(
+    id: impl Into<ElementId>,
+    is_open: bool,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    cx: &App,
+) -> Button {
     let icon = if is_open {
         IconName::ChevronDown
     } else {
         IconName::ChevronRight
     };
-    h_flex()
-        .id(id)
-        .role(Role::Button)
-        .aria_expanded(is_open)
-        .focusable()
-        .tab_stop(true)
-        .w_full()
-        .min_h_8()
-        .gap_2()
+    Button::new(id)
+        .ghost()
+        .small()
+        .h_auto()
         .px_1()
-        .rounded(theme.radius)
-        .text_size(BODY)
-        .cursor_default()
-        .hover(|this| this.bg(hover))
-        .active(|this| this.bg(active))
-        .focus_visible(|this| this.bg(hover))
-        .child(quiet_icon(icon, cx).xsmall())
+        .aria_expanded(is_open)
+        .accessibility_label(label)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .text_size(BODY)
+                .whitespace_normal()
+                .child(quiet_icon(icon, cx).xsmall().flex_none())
+                .child(content),
+        )
 }
 
 /// Shows names with their explanations in two columns.

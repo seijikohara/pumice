@@ -2,11 +2,12 @@
 
 use gpui_kit::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _,
+    SharedString, Styled as _,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
+        collapsible::Collapsible,
         h_flex, v_flex,
     },
     div,
@@ -267,6 +268,20 @@ impl DiskPage {
         } else {
             columns(self.is_narrow, recovery, "", "", "")
         };
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_medium()
+                    .child(location.title),
+            )
+            .child(values);
+        let label = format!("{}, {}", location.title, format_size(report.usage.size));
         let row = h_flex()
             .h_9()
             .gap_1()
@@ -274,35 +289,29 @@ impl DiskPage {
             .border_color(border)
             .child(div().flex_none().w_6().children(checkbox))
             .child(
-                disclosure(SharedString::from(format!("open-{id}")), is_open, cx)
-                    .aria_label(format!(
-                        "{}, {}",
-                        location.title,
-                        format_size(report.usage.size)
-                    ))
-                    .flex_1()
-                    .min_w_0()
-                    .pr_0()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_medium()
-                            .child(location.title),
-                    )
-                    .child(values)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.open.remove(id) {
-                            this.open.insert(id);
-                        }
-                        cx.notify();
-                    })),
+                disclosure(
+                    SharedString::from(format!("open-{id}")),
+                    is_open,
+                    label,
+                    title,
+                    cx,
+                )
+                .flex_1()
+                .min_w_0()
+                .min_h_8()
+                .pr_0()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.open.remove(id) {
+                        this.open.insert(id);
+                    }
+                    cx.notify();
+                })),
             );
-        v_flex()
+        Collapsible::new()
+            .open(is_open)
             .child(row)
             .when(is_open, |this| {
-                this.child(self.render_open_location(report, cx))
+                this.content(self.render_open_location(report, cx))
             })
             .into_any_element()
     }

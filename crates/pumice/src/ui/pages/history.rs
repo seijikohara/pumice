@@ -6,7 +6,10 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window,
-    component::{ActiveTheme as _, Sizable as _, StyledExt as _, button::Button, h_flex, v_flex},
+    component::{
+        ActiveTheme as _, Sizable as _, StyledExt as _, button::Button, collapsible::Collapsible,
+        h_flex, v_flex,
+    },
     div,
     prelude::FluentBuilder as _,
     px, relative,
@@ -281,60 +284,58 @@ impl HistoryPage {
                     this.confirm_undo(&undone, None, window, cx);
                 }))
         });
-        v_flex()
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(relative(title_share))
+                            .truncate()
+                            .font_medium()
+                            .child(entry.title.clone()),
+                    )
+                    .children(summary.map(|text| caption(text, cx).flex_1().min_w_0().truncate())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(text_width(RESULT_WIDTH))
+                    .text_color(color)
+                    .child(result),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(text_width(TIME_WIDTH))
+                    .text_right()
+                    .text_color(muted)
+                    .child(time.clone()),
+            );
+        let label = format!("{}, {result}, {time}", entry.title);
+        let button = disclosure(("entry", id), is_open, label, title, cx)
+            .flex_1()
+            .min_w_0()
+            .min_h_9()
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
+        Collapsible::new()
+            .open(is_open)
             .border_t_1()
             .border_color(theme.border)
             .child(
-                h_flex()
-                    .py_1()
-                    .gap_2()
-                    .child(
-                        disclosure(("entry", id), is_open, cx)
-                            .aria_label(format!("{}, {result}, {time}", entry.title))
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_9()
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .max_w(relative(title_share))
-                                            .truncate()
-                                            .font_medium()
-                                            .child(entry.title.clone()),
-                                    )
-                                    .children(summary.map(|text| {
-                                        caption(text, cx).flex_1().min_w_0().truncate()
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(text_width(RESULT_WIDTH))
-                                    .text_color(color)
-                                    .child(result),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(text_width(TIME_WIDTH))
-                                    .text_right()
-                                    .text_color(muted)
-                                    .child(time),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx))),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .w(text_width(UNDO_WIDTH))
-                            .justify_end()
-                            .children(undo),
-                    ),
+                h_flex().py_1().gap_2().child(button).child(
+                    h_flex()
+                        .flex_none()
+                        .w(text_width(UNDO_WIDTH))
+                        .justify_end()
+                        .children(undo),
+                ),
             )
             .when(is_open, |this| {
                 let items = match &entry.action {
@@ -344,7 +345,7 @@ impl HistoryPage {
                     }
                     _ => None,
                 };
-                this.child(details(entry, items, cx))
+                this.content(details(entry, items, cx))
             })
             .into_any_element()
     }
