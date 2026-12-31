@@ -7,7 +7,8 @@
 //!
 //! The output is a table in Markdown. Each row contains the result of the commands,
 //! and the effect that a program can read afterwards. The check fails if a command
-//! fails, or if an effect contradicts the catalog.
+//! fails, if an effect contradicts the catalog, or if an effect has no proof. The list
+//! of exceptions in `tasks.rs` names the tasks that can stay without a proof.
 
 mod process;
 mod settings;
@@ -51,7 +52,8 @@ enum Effect {
     Confirmed(String),
     /// The state is not readable, or this Mac cannot show it.
     Unclear(String),
-    /// The state contradicts the catalog.
+    /// The state contradicts the catalog, or a step before the check of the state
+    /// failed.
     Missing(String),
 }
 
@@ -62,11 +64,19 @@ struct Finding {
     /// The end of the commands, or the reason of a failure.
     result: Result<String, String>,
     effect: Effect,
+    /// The reason why the temporary Mac can leave the effect without a proof. `None`
+    /// means that a missing proof is a failure.
+    exception: Option<&'static str>,
 }
 
 impl Finding {
     fn has_failed(&self) -> bool {
-        self.result.is_err() || matches!(self.effect, Effect::Missing(_))
+        let is_proven = match self.effect {
+            Effect::Confirmed(_) => true,
+            Effect::Unclear(_) => self.exception.is_some(),
+            Effect::Missing(_) => false,
+        };
+        self.result.is_err() || !is_proven
     }
 
     /// Returns the row of the table.
@@ -77,7 +87,10 @@ impl Finding {
         };
         let effect = match &self.effect {
             Effect::Confirmed(text) => format!("Confirmed: {text}"),
-            Effect::Unclear(text) => format!("Not confirmed: {text}"),
+            Effect::Unclear(text) => match self.exception {
+                Some(reason) => format!("Not confirmed: {text}\nPermitted: {reason}"),
+                None => format!("**Not confirmed:** {text}"),
+            },
             Effect::Missing(text) => format!("**Missing:** {text}"),
         };
         let cells = [self.title, &result, &effect].map(cell);
@@ -158,29 +171,40 @@ mod tests {
         assert!(result(&[github, own]).is_ok());
     }
 
+    fn finding(effect: Effect, exception: Option<&'static str>) -> Finding {
+        Finding {
+            title: "Test",
+            result: Ok("Exit code 0".to_owned()),
+            effect,
+            exception,
+        }
+    }
+
     #[test]
     fn a_row_has_three_cells() {
-        let finding = Finding {
-            title: "Test",
+        let unclear = || Effect::Unclear("The commands failed".to_owned());
+        let failed = Finding {
             result: Err("one | two\n\n  three".to_owned()),
-            effect: Effect::Unclear("The commands failed".to_owned()),
+            ..finding(unclear(), None)
         };
-        assert!(finding.has_failed());
+        assert!(failed.has_failed());
         assert_eq!(
-            finding.row(),
-            "| Test | **Failed:** one \\| two<br>three | Not confirmed: The commands failed |"
+            failed.row(),
+            "| Test | **Failed:** one \\| two<br>three | **Not confirmed:** The commands failed |"
+        );
+        assert_eq!(
+            finding(unclear(), Some("reason")).row(),
+            "| Test | Exit code 0 | Not confirmed: The commands failed<br>Permitted: reason |"
         );
     }
 
     #[test]
-    fn only_a_contradiction_is_a_failure_of_the_effect() {
-        let finding = |effect| Finding {
-            title: "Test",
-            result: Ok("Exit code 0".to_owned()),
-            effect,
-        };
-        assert!(!finding(Effect::Confirmed(String::new())).has_failed());
-        assert!(!finding(Effect::Unclear(String::new())).has_failed());
-        assert!(finding(Effect::Missing(String::new())).has_failed());
+    fn an_effect_without_a_proof_is_a_failure() {
+        let has_failed = |effect, exception| finding(effect, exception).has_failed();
+        assert!(!has_failed(Effect::Confirmed(String::new()), None));
+        assert!(has_failed(Effect::Unclear(String::new()), None));
+        assert!(has_failed(Effect::Missing(String::new()), None));
+        assert!(!has_failed(Effect::Unclear(String::new()), Some("reason")));
+        assert!(has_failed(Effect::Missing(String::new()), Some("reason")));
     }
 }

@@ -78,6 +78,22 @@ pub fn processes(name: &str) -> Vec<String> {
     output.lines().map(str::to_owned).collect()
 }
 
+/// Reads a state until it is the expected one, or until the time ends. Returns the last
+/// state.
+pub fn wait_until<T>(
+    read: impl Fn() -> Result<T, String>,
+    is_expected: impl Fn(&T) -> bool,
+) -> Result<T, String> {
+    let end = Instant::now() + START_TIMEOUT;
+    loop {
+        let state = read();
+        if state.as_ref().is_ok_and(&is_expected) || Instant::now() > end {
+            return state;
+        }
+        thread::sleep(POLL_INTERVAL);
+    }
+}
+
 /// Waits until a program runs that did not run before. Returns its number.
 pub fn wait_for_start(name: &str, before: &[String]) -> Option<String> {
     let end = Instant::now() + START_TIMEOUT;

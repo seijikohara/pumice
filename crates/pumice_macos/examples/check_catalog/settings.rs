@@ -58,6 +58,7 @@ fn change(mac: &TemporaryMac, engine: &Engine, setting: &'static Setting) -> Fin
         title: setting.title,
         result,
         effect,
+        exception: None,
     }
 }
 
@@ -111,29 +112,34 @@ fn survival(
     value: Option<&Value>,
 ) -> Effect {
     let restarted = match setting.reload {
-        Reload::Task(id) => {
-            let finding = tasks::perform(mac, engine, id.task());
-            match (finding.result, finding.effect) {
-                (Err(reason), _) | (_, Effect::Missing(reason) | Effect::Unclear(reason)) => {
-                    return Effect::Unclear(reason);
-                }
-                (Ok(_), Effect::Confirmed(_)) => finding.title,
-            }
-        }
+        Reload::Task(id) => match restarted(tasks::perform(mac, engine, id.task())) {
+            Ok(title) => title,
+            Err(effect) => return effect,
+        },
         Reload::ReopenApps => match reopen_app() {
             Ok(()) => EXAMPLE_APP,
-            Err(reason) => return Effect::Unclear(reason),
+            Err(reason) => return Effect::Missing(reason),
         },
         // A program cannot log out. The next step has the effect of a new login on
         // the stored value.
         Reload::LogOut | Reload::Nothing => "The settings service only",
     };
     if let Err(reason) = restart_service() {
-        return Effect::Unclear(reason);
+        return Effect::Missing(reason);
     }
     match expect(engine, setting, value) {
         Ok(()) => Effect::Confirmed(format!("The value stays. Restarted: {restarted}")),
         Err(reason) => Effect::Missing(reason),
+    }
+}
+
+/// Returns the name of the task that restarted the reader, or the effect without a
+/// proof.
+fn restarted(finding: Finding) -> Result<&'static str, Effect> {
+    match (finding.result, finding.effect) {
+        (Err(reason), _) => Err(Effect::Missing(reason)),
+        (Ok(_), Effect::Confirmed(_)) => Ok(finding.title),
+        (Ok(_), effect) => Err(effect),
     }
 }
 
@@ -166,5 +172,27 @@ mod tests {
             let standard = setting.default_value.map(Value::from);
             assert_ne!(values.last(), standard.as_ref(), "{}", setting.title);
         }
+    }
+
+    #[test]
+    fn a_failed_restart_is_a_failure_of_the_setting() {
+        let has_failed = |result: Result<String, String>, effect| {
+            let finding = |result, effect| Finding {
+                title: "Test",
+                result,
+                effect,
+                exception: None,
+            };
+            let effect = match restarted(finding(result, effect)) {
+                Ok(title) => Effect::Confirmed(title.to_owned()),
+                Err(effect) => effect,
+            };
+            finding(Ok(String::new()), effect).has_failed()
+        };
+        let text = String::new;
+        assert!(!has_failed(Ok(text()), Effect::Confirmed(text())));
+        assert!(has_failed(Err(text()), Effect::Confirmed(text())));
+        assert!(has_failed(Ok(text()), Effect::Missing(text())));
+        assert!(has_failed(Ok(text()), Effect::Unclear(text())));
     }
 }

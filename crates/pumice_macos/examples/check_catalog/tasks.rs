@@ -7,7 +7,7 @@ use pumice_macos::Engine;
 
 use crate::{
     Effect, Finding, TemporaryMac,
-    process::{control, processes, run, run_as_administrator, wait_for_start},
+    process::{control, processes, run, run_as_administrator, wait_for_start, wait_until},
 };
 
 /// The printer of the test job. It accepts jobs, but it never prints them.
@@ -19,8 +19,31 @@ const PRINTED_FILE: &str = "/etc/hosts";
 /// The part of the name of each local snapshot.
 const SNAPSHOT: &str = "com.apple.TimeMachine.";
 const SPOTLIGHT: &str = "/usr/bin/mdutil";
+/// The volumes of the task that rebuilds the index, and the folders of their indexes.
+/// The strings of `mdutil` on macOS 26.7 contain both folders.
+const INDEXES: [(&str, &str); 2] = [
+    ("/", "/private/var/db/Spotlight-V100/BootVolume"),
+    (
+        "/System/Volumes/Data",
+        "/System/Volumes/Data/.Spotlight-V100",
+    ),
+];
+/// The main file of an index. A new index has a new file.
+const INDEX_FILE: &str = "store.db";
+/// The state that `mdutil` shows for a volume with an index.
+const IS_INDEXED: &str = "Indexing enabled";
 const TIME_MACHINE: &str = "/usr/bin/tmutil";
 const FONTS: &str = "/usr/bin/atsutil";
+
+/// The tasks that can stay without a proof on the Mac of GitHub, and the reasons.
+/// Every other task without a proof is a failure.
+const EXCEPTIONS: [(TaskId, &str); 2] = [
+    (TaskId::ListSnapshots, NO_TIME_MACHINE),
+    (TaskId::DeleteSnapshots, NO_TIME_MACHINE),
+];
+/// The script `configure-system.sh` of the images turns Time Machine off.
+const NO_TIME_MACHINE: &str =
+    "The images of GitHub stop Time Machine, so `tmutil localsnapshot` can fail";
 
 /// Reads the effect of a task from the output of the task and from the Mac.
 type Reading = Box<dyn FnOnce(&str) -> Effect>;
@@ -47,7 +70,7 @@ fn ordered() -> Vec<&'static Task> {
 /// Performs a task as the app does. A task of the administrator uses `sudo` instead
 /// of the password window, with the same programs and arguments.
 pub fn perform(mac: &TemporaryMac, engine: &Engine, task: &'static Task) -> Finding {
-    let reading = prepare(mac, task.id);
+    let reading = prepare(mac, task);
     let output = if task.needs_administrator {
         task.commands
             .iter()
@@ -60,6 +83,12 @@ pub fn perform(mac: &TemporaryMac, engine: &Engine, task: &'static Task) -> Find
             .map(|entry| entry.output)
             .map_err(|error| error.to_string())
     };
+    finding(task, output, reading)
+}
+
+/// Reads the effect of a task after its commands.
+fn finding(task: &'static Task, output: Result<String, String>, reading: Reading) -> Finding {
+    let output = output.and_then(|output| checked(task, output));
     let effect = match &output {
         Ok(output) => reading(output),
         Err(_) => Effect::Unclear("The commands failed".to_owned()),
@@ -68,26 +97,34 @@ pub fn perform(mac: &TemporaryMac, engine: &Engine, task: &'static Task) -> Find
         title: task.title,
         result: output.map(|output| format!("Exit code 0\n{output}")),
         effect,
+        exception: exception(task.id),
+    }
+}
+
+fn exception(id: TaskId) -> Option<&'static str> {
+    let exception = EXCEPTIONS.iter().find(|(task, _)| *task == id);
+    exception.map(|(_, reason)| *reason)
+}
+
+/// Returns the output of the tool of a task, or the failure that the output explains.
+fn checked(task: &Task, output: String) -> Result<String, String> {
+    match task.reported_failure(&output) {
+        Some(_) => Err(output),
+        None => Ok(output),
     }
 }
 
 /// Creates the state that a task changes, and returns the function that reads the
 /// effect.
-fn prepare(_: &TemporaryMac, id: TaskId) -> Reading {
+fn prepare(_: &TemporaryMac, task: &'static Task) -> Reading {
+    let id = task.id;
     match id {
         TaskId::ResetLaunchServices => launch_services(id),
         TaskId::ResetFontDatabases => font_database(),
         TaskId::ResetQuickLook => Box::new(|_| thumbnail()),
         TaskId::FlushDnsCache => Box::new(|_| host_name()),
         TaskId::ShowSpotlightStatus => Box::new(spotlight_status),
-        TaskId::RebuildSpotlightIndex => {
-            // The images of GitHub can turn the index off.
-            let result = run_as_administrator(SPOTLIGHT, &["-i", "on", "/"]);
-            Box::new(move |_| match (result, run(SPOTLIGHT, &["-s", "/"])) {
-                (Err(reason), _) | (_, Err(reason)) => Effect::Unclear(reason),
-                (_, Ok(status)) => spotlight_status(&status),
-            })
-        }
+        TaskId::RebuildSpotlightIndex => new_index(task),
         TaskId::RestartFinder => restart(&["Finder"]),
         TaskId::RestartDock => restart(&["Dock"]),
         TaskId::RestartMenuBar => restart(&["SystemUIServer", "ControlCenter"]),
@@ -223,12 +260,103 @@ fn host_name() -> Effect {
     }
 }
 
+/// Checks that the output contains the state of a volume. The state can be off, because
+/// the task only shows it.
 fn spotlight_status(output: &str) -> Effect {
-    if output.contains("Indexing enabled") {
-        Effect::Confirmed("macOS indexes the disk".to_owned())
+    if [IS_INDEXED, "Indexing disabled"]
+        .iter()
+        .any(|state| output.contains(state))
+    {
+        Effect::Confirmed("The output contains the state of the index".to_owned())
     } else {
-        Effect::Unclear(format!("macOS does not index the disk. {output}"))
+        Effect::Unclear(format!("The output contains no known state. {output}"))
     }
+}
+
+/// Checks that macOS indexes all volumes of the task.
+fn is_indexed(status: Result<String, String>) -> Effect {
+    match status {
+        Err(reason) => Effect::Unclear(reason),
+        Ok(status) if status.matches(IS_INDEXED).count() == INDEXES.len() => {
+            Effect::Confirmed("macOS indexes both volumes".to_owned())
+        }
+        Ok(status) => Effect::Unclear(format!("macOS does not index both volumes. {status}")),
+    }
+}
+
+/// Compares the indexes of both volumes before and after the task. The check does not
+/// wait for the end of the new index, because it can take hours.
+fn new_index(task: &'static Task) -> Reading {
+    let volumes = INDEXES.map(|(volume, _)| volume);
+    // The images of GitHub can turn the index off.
+    let on = run_as_administrator(SPOTLIGHT, &[&["-i", "on"], &volumes[..]].concat())
+        .and_then(|output| checked(task, output));
+    let before = INDEXES.map(|(_, folder)| {
+        let read = || index_files(folder);
+        on.clone()
+            .and_then(|_| wait_until(read, |files| !files.is_empty()))
+    });
+    Box::new(move |_| {
+        let mut effects = Vec::new();
+        for ((volume, folder), before) in INDEXES.into_iter().zip(before) {
+            let after = before.as_ref().map_err(Clone::clone).and_then(|before| {
+                wait_until(|| index_files(folder), |after| is_new(before, after))
+            });
+            effects.push(index_effect(volume, before, after));
+        }
+        let status = run(SPOTLIGHT, &[&["-s"], &volumes[..]].concat())
+            .and_then(|output| checked(task, output));
+        effects.push(is_indexed(status));
+        all(effects)
+    })
+}
+
+/// Returns the numbers of the main files of an index. APFS gives a number only once.
+fn index_files(folder: &str) -> Result<Vec<String>, String> {
+    let numbers = ["-exec", "/usr/bin/stat", "-f", "%i", "{}", "+"];
+    let arguments = [&[folder, "-name", INDEX_FILE], &numbers[..]].concat();
+    let output = run_as_administrator("/usr/bin/find", &arguments)?;
+    Ok(output.lines().map(str::to_owned).collect())
+}
+
+/// Returns whether an index exists, and all its files are new.
+fn is_new(before: &[String], after: &[String]) -> bool {
+    !after.is_empty() && after.iter().all(|file| !before.contains(file))
+}
+
+/// Compares the files of an index before and after the task.
+fn index_effect(
+    volume: &str,
+    before: Result<Vec<String>, String>,
+    after: Result<Vec<String>, String>,
+) -> Effect {
+    match (before, after) {
+        (Err(reason), _) | (_, Err(reason)) => Effect::Unclear(reason),
+        (Ok(before), _) if before.is_empty() => {
+            Effect::Unclear(format!("{volume} had no index before the task"))
+        }
+        (Ok(before), Ok(after)) if is_new(&before, &after) => Effect::Confirmed(format!(
+            "The index of {volume} has the file {} instead of {}",
+            after.join(", "),
+            before.join(", ")
+        )),
+        (_, Ok(after)) if after.is_empty() => Effect::Unclear(format!(
+            "The index of {volume} disappeared, and macOS did not create it in time"
+        )),
+        _ => Effect::Unclear(format!("The index of {volume} is the same as before")),
+    }
+}
+
+/// Joins the effects of the parts of a task. The first one without a proof counts.
+fn all(effects: Vec<Effect>) -> Effect {
+    let mut texts = Vec::new();
+    for effect in effects {
+        match effect {
+            Effect::Confirmed(text) => texts.push(text),
+            other => return other,
+        }
+    }
+    Effect::Confirmed(texts.join(". "))
 }
 
 /// Adds a job to a printer that does not exist.
@@ -306,15 +434,87 @@ mod tests {
         assert_eq!(tasks.last().unwrap().id, TaskId::ResetLaunchServices);
     }
 
+    fn confirmed(_: &str) -> Effect {
+        Effect::Confirmed(String::new())
+    }
+
     #[test]
-    fn a_disabled_index_is_unclear() {
+    fn a_failure_in_the_output_of_mdutil_is_a_failure_of_the_task() {
+        let result = |output: &str| {
+            let task = TaskId::RebuildSpotlightIndex.task();
+            finding(task, Ok(output.to_owned()), Box::new(confirmed))
+        };
+        let finding = result("/:\n\tError: unable to perform operation. erase (-405)\n");
+        assert!(finding.has_failed());
+        assert!(finding.result.unwrap_err().contains("-405"));
+        assert!(!result("/:\n\tIndexing enabled. \n").has_failed());
+    }
+
+    #[test]
+    fn only_a_listed_task_can_stay_without_a_proof() {
+        for task in TASKS {
+            let unclear = |_: &str| Effect::Unclear("reason".to_owned());
+            let result = finding(task, Ok(String::new()), Box::new(unclear));
+            let is_listed = matches!(task.id, TaskId::ListSnapshots | TaskId::DeleteSnapshots);
+            assert_eq!(result.has_failed(), !is_listed, "{}", task.title);
+            // An exception does not hide a contradiction or a failure.
+            let missing = |_: &str| Effect::Missing("reason".to_owned());
+            assert!(finding(task, Ok(String::new()), Box::new(missing)).has_failed());
+            assert!(finding(task, Err(String::new()), Box::new(confirmed)).has_failed());
+        }
+    }
+
+    #[test]
+    fn only_a_new_file_proves_a_new_index() {
+        let files = |numbers: &[&str]| -> Result<Vec<String>, String> {
+            Ok(numbers.iter().map(|number| (*number).to_owned()).collect())
+        };
+        let is_confirmed =
+            |before, after| matches!(index_effect("/", before, after), Effect::Confirmed(_));
+        assert!(is_confirmed(files(&["1"]), files(&["2"])));
+        // `mdutil` did nothing.
+        assert!(!is_confirmed(files(&["1"]), files(&["1"])));
+        assert!(!is_confirmed(files(&["1", "2"]), files(&["2", "3"])));
+        assert!(!is_confirmed(files(&["1"]), files(&[])));
+        assert!(!is_confirmed(files(&[]), files(&["2"])));
+        assert!(!is_confirmed(Err("closed".to_owned()), files(&["2"])));
+        assert!(!is_confirmed(files(&["1"]), Err("closed".to_owned())));
+    }
+
+    #[test]
+    fn both_volumes_need_an_index() {
+        let task = TaskId::RebuildSpotlightIndex.task();
+        assert_eq!(
+            task.commands[0].arguments[1..],
+            INDEXES.map(|(volume, _)| volume)
+        );
+        let on = "\tIndexing enabled. \n";
+        let off = "\tIndexing disabled.\n";
+        let status = |first: &str, second: &str| {
+            is_indexed(Ok(format!("/:\n{first}/System/Volumes/Data:\n{second}")))
+        };
+        assert!(matches!(status(on, on), Effect::Confirmed(_)));
+        assert!(matches!(status(on, off), Effect::Unclear(_)));
+        assert!(matches!(status(off, on), Effect::Unclear(_)));
         assert!(matches!(
-            spotlight_status("/:\n\tIndexing enabled. \n"),
-            Effect::Confirmed(_)
-        ));
-        assert!(matches!(
-            spotlight_status("/:\n\tIndexing disabled.\n"),
+            all(vec![status(on, on), status(on, off), status(on, on)]),
             Effect::Unclear(_)
         ));
+        assert!(matches!(
+            all(vec![status(on, on), status(on, on)]),
+            Effect::Confirmed(_)
+        ));
+    }
+
+    #[test]
+    fn the_status_shows_also_a_disabled_index() {
+        for (output, is_known) in [
+            ("/:\n\tIndexing enabled. \n", true),
+            ("/:\n\tIndexing disabled.\n", true),
+            ("", false),
+        ] {
+            let effect = spotlight_status(output);
+            assert_eq!(matches!(effect, Effect::Confirmed(_)), is_known, "{output}");
+        }
     }
 }

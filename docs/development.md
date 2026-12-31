@@ -48,14 +48,23 @@ The summary of the run contains a table with the result of each entry:
 | Entry | Steps of the check |
 | --- | --- |
 | Task of the user | Performs the task with `Engine::run_task` |
+| Spotlight index | Compares the files of the index on both volumes before and after the task. The check does not wait for the end of the new index. |
 | Task of an administrator | Runs the same programs and arguments with `sudo -n`, because nobody can enter a password |
 | Hidden setting | Writes and reads each value with the functions of the app. After a restart of the reader, the check reads the value again and restores the earlier one. |
 
 | Result | Meaning |
 | --- | --- |
 | **Confirmed** | A program can read the effect, such as a new process number or an empty print queue. |
-| **Not confirmed** | The temporary Mac cannot show the effect. The row contains the reason, and the check continues. |
-| **Failed** or **Missing** | A command failed, or the effect contradicts the catalog. The check fails at its end. |
+| **Not confirmed** | No program could read the effect. The row contains the reason. |
+| **Failed** or **Missing** | A command failed, or the effect contradicts the catalog. |
+
+Each result except for **Confirmed** is a failure. The check continues with the next entry, and fails at its end.
+
+The constant `EXCEPTIONS` in `tasks.rs` lists the tasks that can have the result **Not confirmed** without a failure:
+
+| Task | Reason |
+| --- | --- |
+| Show the local snapshots, Delete the local snapshots | The images of GitHub stop Time Machine, so the check cannot always create a snapshot. |
 
 - **Screen:** The check cannot see the visible effect.
 - **Login:** The check cannot log out. For a setting that needs a new login, the check restarts only the settings service.
