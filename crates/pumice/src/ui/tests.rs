@@ -506,6 +506,16 @@ fn the_settings_apply_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_button_copies_the_command(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Task(TaskId::RestartFinder));
+    app.click("copy-task");
+    let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+    let commands = TaskId::RestartFinder.task().shown_commands();
+    assert_eq!(copied, Some(commands.join("\n")));
+}
+
+#[gpui_kit::test]
 fn the_measurement_starts_with_the_button(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     app.show(Destination::Page(Page::DiskSpace));

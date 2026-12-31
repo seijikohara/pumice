@@ -1,7 +1,7 @@
 //! Small elements that several parts of the window share.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window,
     base::Link,
@@ -9,6 +9,7 @@ use gpui_kit::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
+        clipboard::Clipboard,
         description_list::DescriptionList,
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
@@ -243,7 +244,6 @@ pub fn sources(sources: &'static [Source], cx: &App) -> impl IntoElement {
 
 /// Shows commands as in a terminal, with a button that copies them.
 pub fn commands(id: impl Into<ElementId>, lines: &[String], cx: &App) -> impl IntoElement {
-    let text = lines.join("\n");
     let theme = cx.theme();
     h_flex()
         .w_full()
@@ -264,8 +264,12 @@ pub fn commands(id: impl Into<ElementId>, lines: &[String], cx: &App) -> impl In
                 .children(lines.iter().map(|line| code(line.clone(), cx))),
         )
         .child(
-            icon_button(id, IconName::Copy, "Copy the command")
-                .on_click(move |_, window, cx| copy(text.clone(), "the command", window, cx)),
+            Clipboard::new(id)
+                .small()
+                .value(lines.join("\n"))
+                .tooltip("Copy the command")
+                .accessibility_label("Copy the command")
+                .on_copied(|_, window, cx| confirm_copy(window, cx)),
         )
 }
 
@@ -366,15 +370,14 @@ pub fn icon_button(
         .tooltip(label)
 }
 
-/// Copies a text, and confirms the copy.
-pub fn copy(text: impl Into<String>, name: &str, window: &mut Window, cx: &mut App) {
+/// Confirms a copy with a text. The button shows only another icon.
+fn confirm_copy(window: &mut Window, cx: &mut App) {
     struct Copied;
-    cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
     window.push_notification(
         Notification::new()
             .id::<Copied>()
             .with_type(NotificationType::Success)
-            .message(format!("Copied {name}")),
+            .message("Copied the command"),
         cx,
     );
 }
