@@ -167,6 +167,7 @@ mod tests {
                 let texts = [
                     theme.foreground,
                     theme.muted_foreground,
+                    theme.description_list_label_foreground,
                     theme.link,
                     theme.red,
                     theme.green,

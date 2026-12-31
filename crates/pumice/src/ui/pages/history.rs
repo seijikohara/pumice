@@ -475,7 +475,7 @@ fn details(entry: &Entry, items: Option<AnyElement>, cx: &App) -> impl IntoEleme
         .pt_1()
         .pb_4()
         .gap_3()
-        .child(facts(lines, cx))
+        .child(facts(lines))
         .children(items)
         .children(commands)
         .children(output)

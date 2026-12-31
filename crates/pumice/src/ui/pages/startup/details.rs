@@ -1,7 +1,7 @@
 //! The properties of the selected startup item.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _,
     component::{Sizable as _, StyledExt as _, button::Button, v_flex},
     div,
@@ -14,9 +14,9 @@ use super::{StartupPage, texts};
 use crate::{
     assets::IconName,
     format,
-    theme::{BODY, TITLE},
+    theme::TITLE,
     ui::{
-        elements::{alert, caption, code, paragraph},
+        elements::{alert, caption, code, paragraph, properties},
         system::System,
     },
 };
@@ -27,36 +27,26 @@ impl StartupPage {
         item: &StartupItem,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let fact = |name: &'static str, value: SharedString| {
-            v_flex().gap_0p5().child(caption(name, cx)).child(
-                div()
-                    .text_size(BODY)
-                    .line_height(relative(1.45))
-                    .child(value),
-            )
-        };
-        let program = item
-            .program
-            .as_ref()
-            .map(|program| fact("Program", format::path(program).into()));
-        let arguments = (!item.arguments.is_empty()).then(|| {
-            v_flex()
-                .gap_0p5()
-                .child(caption("Arguments", cx))
-                .children(item.arguments.iter().map(|argument| {
-                    code(argument.clone(), cx)
-                        .text_size(BODY)
-                        .line_height(relative(1.45))
-                }))
-        });
-        let file = item
-            .file
-            .as_ref()
-            .map(|file| fact("File", format::path(file).into()));
-        let label = item
-            .label
-            .as_ref()
-            .map(|label| fact("Label", label.clone().into()));
+        let text = |text: String| div().child(text).into_any_element();
+        let mut facts = vec![
+            ("State", text(texts::long_state(item))),
+            ("Starts", text(texts::triggers(item))),
+        ];
+        if let Some(program) = &item.program {
+            facts.push(("Program", text(format::path(program))));
+        }
+        if !item.arguments.is_empty() {
+            let arguments = item.arguments.iter();
+            let arguments = arguments.map(|argument| code(argument.clone(), cx));
+            facts.push(("Arguments", v_flex().children(arguments).into_any_element()));
+        }
+        facts.push(("Signed by", text(format::signer(&item.signer))));
+        if let Some(file) = &item.file {
+            facts.push(("File", text(format::path(file))));
+        }
+        if let Some(label) = &item.label {
+            facts.push(("Label", text(label.clone())));
+        }
         let revealed = item.file.clone().or_else(|| item.program.clone());
         let reveal = revealed.map(|path| {
             Button::new("reveal-startup-item")
@@ -98,13 +88,7 @@ impl StartupPage {
                     .child(caption(kind(item.kind), cx)),
             )
             .children(problem)
-            .child(fact("State", texts::long_state(item).into()))
-            .child(fact("Starts", texts::triggers(item).into()))
-            .children(program)
-            .children(arguments)
-            .child(fact("Signed by", format::signer(&item.signer).into()))
-            .children(file)
-            .children(label)
+            .child(properties(facts))
             .children(texts::lock(item).map(paragraph))
             .child(
                 v_flex()

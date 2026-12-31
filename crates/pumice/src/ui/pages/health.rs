@@ -21,7 +21,7 @@ use crate::{
     model::{Destination, Health, Model, Page},
     theme::{BODY, TITLE, level_color, text_width},
     ui::{
-        elements::{caption, disclosure, empty, paragraph, reading, scroll_area},
+        elements::{caption, disclosure, empty, paragraph, properties, reading, scroll_area},
         system::System,
     },
 };
@@ -281,37 +281,35 @@ impl HealthPage {
             .checks
             .iter()
             .find(|check| check.subject == Subject::Uptime);
-        let fact = |name: &'static str, value: SharedString, detail: Option<SharedString>| {
+        let value = |value: SharedString, detail: Option<SharedString>| {
             v_flex()
                 .gap_0p5()
-                .child(caption(name, cx))
-                .child(div().text_size(BODY).font_medium().child(value))
+                .child(div().font_medium().child(value))
                 .children(detail.map(|detail| caption(detail, cx)))
+                .into_any_element()
         };
-        v_flex()
+        let machine_name = value(
+            text(machine.and_then(|machine| machine.model.as_ref())),
+            machine
+                .and_then(|machine| machine.chip.clone())
+                .map(Into::into),
+        );
+        let system = text(machine.and_then(|machine| machine.system.as_ref()));
+        let uptime = value(
+            uptime.map_or_else(unknown, |check| check.value.clone().into()),
+            health.started_at.map(|time| {
+                format!("Started on {}", format::date_time(format::seconds(time))).into()
+            }),
+        );
+        div()
             .flex_none()
             .w(text_width(MACHINE_WIDTH))
-            .gap_4()
             .pt_1()
-            .child(fact(
-                "Model",
-                text(machine.and_then(|machine| machine.model.as_ref())),
-                machine
-                    .and_then(|machine| machine.chip.clone())
-                    .map(Into::into),
-            ))
-            .child(fact(
-                "macOS",
-                text(machine.and_then(|machine| machine.system.as_ref())),
-                None,
-            ))
-            .child(fact(
-                "Time since the last start",
-                uptime.map_or_else(unknown, |check| check.value.clone().into()),
-                health.started_at.map(|time| {
-                    format!("Started on {}", format::date_time(format::seconds(time))).into()
-                }),
-            ))
+            .child(properties([
+                ("Model", machine_name),
+                ("macOS", value(system, None)),
+                ("Time since the last start", uptime),
+            ]))
     }
 }
 

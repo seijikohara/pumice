@@ -1,13 +1,14 @@
 //! Small elements that several parts of the window share.
 
 use gpui_kit::{
-    App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
+        description_list::DescriptionList,
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
         link::Link,
@@ -31,7 +32,8 @@ use crate::{
 const EXPLANATION_WIDTH: f32 = 440.;
 /// The widest line of a text. About 90 letters are easy to read.
 const READING_WIDTH: f32 = 600.;
-const FACT_NAME_WIDTH: f32 = 88.;
+/// The width of the names, with the space before the explanations.
+const FACT_NAME_WIDTH: f32 = 100.;
 
 /// Shows text in the font for code.
 pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -153,64 +155,63 @@ pub fn disclosure(id: impl Into<ElementId>, is_open: bool, cx: &App) -> Stateful
 }
 
 /// Shows names with their explanations in two columns.
-pub fn facts(
-    facts: impl IntoIterator<Item = (&'static str, SharedString)>,
-    cx: &App,
+pub fn facts(facts: impl IntoIterator<Item = (&'static str, SharedString)>) -> impl IntoElement {
+    let text_style = |element: Div| element.text_size(BODY).line_height(relative(1.5));
+    facts.into_iter().fold(fact_list(), |list, (name, text)| {
+        let text = div().max_w(text_width(READING_WIDTH)).child(text);
+        list.item(
+            text_style(div()).child(name).into_any_element(),
+            text_style(text).into_any_element(),
+            1,
+        )
+    })
+}
+
+/// Returns an empty list with two columns.
+fn fact_list() -> DescriptionList {
+    DescriptionList::horizontal()
+        .large()
+        .columns(1)
+        .bordered(false)
+        .label_width(text_width(FACT_NAME_WIDTH))
+}
+
+/// Shows values below their names, for a narrow part of the window.
+pub fn properties(
+    properties: impl IntoIterator<Item = (&'static str, AnyElement)>,
 ) -> impl IntoElement {
-    let color = cx.theme().muted_foreground;
-    v_flex()
-        .gap_2()
-        .text_size(BODY)
-        .line_height(relative(1.5))
-        .children(facts.into_iter().map(|(name, text)| {
-            h_flex()
-                .items_start()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_none()
-                        .w(text_width(FACT_NAME_WIDTH))
-                        .text_color(color)
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .max_w(text_width(READING_WIDTH))
-                        .child(text),
-                )
-        }))
+    let list = DescriptionList::vertical()
+        .large()
+        .columns(1)
+        .bordered(false);
+    properties.into_iter().fold(list, |list, (name, value)| {
+        let name = div().pb_0p5().text_size(CAPTION).child(name);
+        let value = div()
+            .pb_2()
+            .text_size(BODY)
+            .line_height(relative(1.45))
+            .child(value);
+        list.item(name.into_any_element(), value.into_any_element(), 1)
+    })
 }
 
 /// Shows the documents that prove a statement of Pumice.
 pub fn sources(sources: &'static [Source], cx: &App) -> impl IntoElement {
-    h_flex()
-        .items_start()
-        .gap_3()
+    let links = v_flex()
+        .gap_1()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(
-            div()
-                .flex_none()
-                .w(text_width(FACT_NAME_WIDTH))
-                .child("Sources"),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .children(sources.iter().map(|source| {
-                    match source.url {
-                        Some(url) => Link::new(url)
-                            .href(url)
-                            .child(source.title)
-                            .into_any_element(),
-                        None => div().child(source.title).into_any_element(),
-                    }
-                })),
-        )
+        .children(sources.iter().map(|source| {
+            match source.url {
+                Some(url) => Link::new(url)
+                    .href(url)
+                    .child(source.title)
+                    .into_any_element(),
+                None => div().child(source.title).into_any_element(),
+            }
+        }));
+    let name = div().text_size(CAPTION).child("Sources");
+    fact_list().item(name.into_any_element(), links.into_any_element(), 1)
 }
 
 /// Shows commands as in a terminal, with a button that copies them.

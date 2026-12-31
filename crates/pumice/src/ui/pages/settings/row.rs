@@ -240,7 +240,7 @@ fn details(state: &SettingState, cx: &Context<SettingsPage>) -> impl IntoElement
         .pl_5()
         .pt_3()
         .gap_3()
-        .child(facts(lines, cx))
+        .child(facts(lines))
         .child(
             v_flex()
                 .gap_1p5()

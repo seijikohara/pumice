@@ -466,13 +466,10 @@ impl SymptomsPage {
                             .border_t_1()
                             .border_color(cx.theme().border)
                             .child(heading(job.name))
-                            .child(facts(
-                                [
-                                    ("Work", SharedString::from(job.purpose)),
-                                    ("Schedule", job.schedule.into()),
-                                ],
-                                cx,
-                            ))
+                            .child(facts([
+                                ("Work", SharedString::from(job.purpose)),
+                                ("Schedule", job.schedule.into()),
+                            ]))
                     })))
             }
         }

@@ -180,15 +180,12 @@ impl SymptomsPage {
         v_flex()
             .gap_4()
             .child(paragraph(task.purpose))
-            .child(facts(
-                [
-                    ("Changes", SharedString::from(task.changes)),
-                    ("You lose", task.loses.into()),
-                    ("To return", task.undo.into()),
-                    ("Time", task.duration.into()),
-                ],
-                cx,
-            ))
+            .child(facts([
+                ("Changes", SharedString::from(task.changes)),
+                ("You lose", task.loses.into()),
+                ("To return", task.undo.into()),
+                ("Time", task.duration.into()),
+            ]))
             .child(commands("copy-task", &task.shown_commands(), cx))
             .child(sources(task.sources, cx))
             .child(self.render_run(task, cx))
@@ -559,18 +556,15 @@ fn render_app(report: &AppReport, cx: &Context<SymptomsPage>) -> impl IntoElemen
     };
     v_flex()
         .gap_4()
-        .child(facts(
-            [
-                ("App", SharedString::from(report.name.clone())),
-                (
-                    "Version",
-                    version.map_or_else(|| "Not available".into(), Into::into),
-                ),
-                ("Signer", format::signer(&report.signer).into()),
-                ("Origin", origin.into()),
-                ("Path", format::path(&report.path).into()),
-            ],
-            cx,
-        ))
+        .child(facts([
+            ("App", SharedString::from(report.name.clone())),
+            (
+                "Version",
+                version.map_or_else(|| "Not available".into(), Into::into),
+            ),
+            ("Signer", format::signer(&report.signer).into()),
+            ("Origin", origin.into()),
+            ("Path", format::path(&report.path).into()),
+        ]))
         .child(v_flex().gap_2().children(result))
 }
