@@ -126,7 +126,7 @@ impl SettingsView {
         let is_disabled = count == 0 || model.is_busy();
         let model = self.model.clone();
         let entries = SettingItem::new(
-            "Entries on this Mac",
+            "Number of entries",
             SettingField::render(move |_, _, _| div().text_size(BODY).child(format::digits(count))),
         )
         .description("The history contains commands, paths, and output.");
