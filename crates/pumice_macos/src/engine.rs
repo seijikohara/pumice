@@ -6,7 +6,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        OnceLock,
+        Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -53,9 +53,9 @@ pub struct TrashReport {
 pub struct Engine {
     home: PathBuf,
     history: History,
-    /// The numbers of the entries that an earlier run did not end. The first use of the
-    /// history completes the entries.
-    interrupted: OnceLock<Vec<u64>>,
+    /// The entries that an earlier run did not end, and that the file does not contain in
+    /// their complete form. `None` means that the engine did not look for them.
+    interrupted: Mutex<Option<Vec<Interrupted>>>,
     /// The path of `launchctl`. The tests replace it with a script.
     launchctl: String,
     /// The search path of the developer tools. The login shell needs some time to
@@ -63,6 +63,44 @@ pub struct Engine {
     search_path: OnceLock<OsString>,
     /// The number of running functions that change the Mac or the history.
     running: AtomicUsize,
+}
+
+/// An operation that an earlier run of the app started, but did not end.
+#[derive(Clone, Debug)]
+struct Interrupted {
+    id: u64,
+    /// The items of a move that left their original paths, with their places. `None`
+    /// means another operation, whose result nobody knows.
+    moved: Option<Vec<TrashedItem>>,
+}
+
+impl Interrupted {
+    /// Looks for the items of the operation.
+    fn new(home: &Path, entry: Entry) -> Self {
+        let moved = match entry.action {
+            Action::Trash { mut items } => {
+                for item in &mut items {
+                    if item.place == Place::Planned {
+                        item.place = trash::locate(home, item);
+                    }
+                }
+                Some(moved_items(items))
+            }
+            _ => None,
+        };
+        Self {
+            id: entry.id,
+            moved,
+        }
+    }
+
+    /// Changes the entry to its complete form.
+    fn complete(&self, entry: &mut Entry) {
+        match &self.moved {
+            Some(items) => end_move(entry, items.clone()),
+            None => entry.outcome = Outcome::Unknown,
+        }
+    }
 }
 
 /// Counts a running function until its end.
@@ -92,7 +130,7 @@ impl Engine {
             // The scans refuse each path that contains a symbolic link.
             home: home.canonicalize().map_err(Error::at(home))?,
             history: History::new(data_folder),
-            interrupted: OnceLock::new(),
+            interrupted: Mutex::new(None),
             launchctl: LAUNCHCTL.to_owned(),
             search_path: OnceLock::new(),
             running: AtomicUsize::new(0),
@@ -116,14 +154,21 @@ impl Engine {
     ///
     /// Returns an error if the file is not readable.
     pub fn history(&self) -> Result<Overview, Error> {
-        let interrupted = self.recover();
+        let waiting = self.recover();
         let mut overview = self.history.overview()?;
         // A full disk can prevent that the file contains the interruption.
-        for entry in &mut overview.entries {
-            if entry.is_running() && interrupted.contains(&entry.id) {
-                entry.outcome = Outcome::Unknown;
-            }
-        }
+        overview.entries.retain_mut(|entry| {
+            let interrupted = waiting.iter().find(|(other, _)| other.id == entry.id);
+            let Some((interrupted, _)) = interrupted.filter(|_| entry.is_running()) else {
+                return true;
+            };
+            interrupted.complete(entry);
+            // A move without an effect leaves no entry.
+            interrupted
+                .moved
+                .as_ref()
+                .is_none_or(|items| !items.is_empty())
+        });
         Ok(overview)
     }
 
@@ -140,46 +185,63 @@ impl Engine {
     }
 
     /// Completes the entries whose operations another run of the app started, but did
-    /// not end. Returns their numbers.
-    fn recover(&self) -> &[u64] {
-        self.interrupted.get_or_init(|| {
-            let entries = self.history.entries().unwrap_or_else(|error| {
-                log::error!("Cannot complete the history: {error}");
-                Vec::new()
-            });
-            let interrupted = entries.into_iter().filter(Entry::is_running);
-            interrupted
-                .map(|entry| {
-                    let id = entry.id;
-                    log::warn!("The app ended during the operation \"{}\"", entry.title);
-                    if let Err(error) = self.complete(entry) {
-                        log::error!("Cannot complete an entry of the history: {error}");
-                    }
-                    id
-                })
-                .collect()
-        })
+    /// not end. Returns the entries that the file does not contain in their complete
+    /// form, with the reasons. The next call tries only these entries again.
+    fn recover(&self) -> Vec<(Interrupted, Error)> {
+        let mut interrupted = self.lock_interrupted();
+        if interrupted.is_none() {
+            match self.history.entries() {
+                Ok(entries) => {
+                    let entries = entries.into_iter().filter(Entry::is_running);
+                    let found = entries.map(|entry| {
+                        log::warn!("The app ended during the operation \"{}\"", entry.title);
+                        Interrupted::new(&self.home, entry)
+                    });
+                    *interrupted = Some(found.collect());
+                }
+                Err(error) => log::error!("Cannot complete the history: {error}"),
+            }
+        }
+        let mut waiting = Vec::new();
+        for entry in interrupted.iter_mut().flat_map(std::mem::take) {
+            if let Err(error) = self.complete(&entry) {
+                log::error!("Cannot complete an entry of the history: {error}");
+                waiting.push((entry, error));
+            }
+        }
+        if let Some(interrupted) = interrupted.as_mut() {
+            interrupted.extend(waiting.iter().map(|(entry, _)| entry.clone()));
+        }
+        waiting
     }
 
-    fn complete(&self, entry: Entry) -> Result<(), Error> {
-        if let Action::Trash { mut items } = entry.action {
-            for item in &mut items {
-                if item.place == Place::Planned {
-                    item.place = trash::locate(&self.home, item);
-                }
-            }
-            self.finish_move(entry.id, items)?;
-        } else {
-            self.history
-                .edit(entry.id, |entry| entry.outcome = Outcome::Unknown)?;
+    fn lock_interrupted(&self) -> MutexGuard<'_, Option<Vec<Interrupted>>> {
+        self.interrupted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes the complete form of an entry.
+    fn complete(&self, interrupted: &Interrupted) -> Result<(), Error> {
+        let entry = self.history.entry(interrupted.id)?;
+        // Another copy of the app can complete the entry between two attempts.
+        if !entry.is_some_and(|entry| entry.is_running()) {
+            return Ok(());
         }
-        Ok(())
+        if interrupted.moved.as_ref().is_some_and(Vec::is_empty) {
+            return self.history.remove(interrupted.id);
+        }
+        self.history
+            .edit(interrupted.id, |entry| interrupted.complete(entry))
+            .map(drop)
     }
 
     /// Records an operation that starts now. An operation with a way back must not
     /// start without its record.
     fn begin(&self, record: Record) -> Result<Entry, Error> {
         self.recover();
+        // The search for interrupted operations must not find the operations of this run.
+        self.lock_interrupted().get_or_insert_default();
         self.history.begin(record)
     }
 
@@ -587,22 +649,13 @@ impl Engine {
     }
 
     /// Completes the entry of a move. The items that stayed leave the entry.
-    fn finish_move(&self, id: u64, mut items: Vec<TrashedItem>) -> Result<(), Error> {
-        items.retain(|item| !matches!(item.place, Place::Planned | Place::Original));
+    fn finish_move(&self, id: u64, items: Vec<TrashedItem>) -> Result<(), Error> {
+        let items = moved_items(items);
         if items.is_empty() {
             return self.history.remove(id);
         }
-        let is_lost = items.iter().any(|item| item.place == Place::Unknown);
         self.history
-            .edit(id, |entry| {
-                entry.title = move_title(&items);
-                entry.action = Action::Trash { items };
-                entry.outcome = if is_lost {
-                    Outcome::Unknown
-                } else {
-                    Outcome::Done
-                };
-            })
+            .edit(id, |entry| end_move(entry, items))
             .map(drop)
     }
 
@@ -614,10 +667,15 @@ impl Engine {
     /// Returns [`Error::NothingToUndo`] if `Entry::can_undo` is false,
     /// [`Error::NotInTrash`] if the Trash does not contain the item anymore,
     /// [`Error::Occupied`] if another item is at the original path, and another
-    /// error if the step fails.
+    /// error if the step fails. After an interruption, the function returns an error if
+    /// the history is not writable.
     pub fn undo(&self, entry_id: u64, item: Option<usize>) -> Result<(), Error> {
         let _running = self.running();
-        self.recover();
+        let waiting = self.recover();
+        // The file would refuse the result of the undo too.
+        if let Some((_, error)) = waiting.into_iter().find(|(entry, _)| entry.id == entry_id) {
+            return Err(error);
+        }
         let entry = self
             .history
             .entry(entry_id)?
@@ -799,6 +857,24 @@ fn target(is_on: bool) -> AgentStatus {
         is_enabled: is_on,
         is_loaded: is_on,
     }
+}
+
+/// Returns the items that are not at their original paths.
+fn moved_items(mut items: Vec<TrashedItem>) -> Vec<TrashedItem> {
+    items.retain(|item| !matches!(item.place, Place::Planned | Place::Original));
+    items
+}
+
+/// Changes the entry of a move to its form after the end of the move.
+fn end_move(entry: &mut Entry, items: Vec<TrashedItem>) {
+    let is_lost = items.iter().any(|item| item.place == Place::Unknown);
+    entry.title = move_title(&items);
+    entry.action = Action::Trash { items };
+    entry.outcome = if is_lost {
+        Outcome::Unknown
+    } else {
+        Outcome::Done
+    };
 }
 
 fn move_title(items: &[TrashedItem]) -> String {
@@ -989,12 +1065,10 @@ mod tests {
         assert!(items.iter().all(|item| item.path().exists()));
     }
 
-    /// The test puts the files of an interrupted move into the Trash of the invented
-    /// home.
-    #[test]
-    fn the_next_run_completes_an_interrupted_move() {
-        let (folder, engine) = engine();
-        let items = logs(&engine, &["moved.log", "waiting.log", "lost.log"]);
+    /// Creates the state after an interrupted move: the first item is in the Trash of the
+    /// invented home, the second one stayed, and the third one disappeared.
+    fn interrupted_move(engine: &Engine) -> (Entry, Vec<Item>) {
+        let items = logs(engine, &["moved.log", "waiting.log", "lost.log"]);
         let planned = |item: &Item| TrashedItem {
             original: item.path().to_owned(),
             file_id: item.identity().file,
@@ -1014,8 +1088,72 @@ mod tests {
         fs::create_dir(&trash).unwrap();
         fs::rename(items[0].path(), trash.join("moved.log")).unwrap();
         fs::remove_file(items[2].path()).unwrap();
+        (entry, items)
+    }
 
-        let next = Engine::with_home(&engine.home, folder.path().join("data")).unwrap();
+    /// Creates the engine of the next run of the app.
+    fn next_run(folder: &tempfile::TempDir, engine: &Engine) -> Engine {
+        Engine::with_home(&engine.home, folder.path().join("data")).unwrap()
+    }
+
+    #[test]
+    fn a_full_disk_only_delays_the_way_back() {
+        let (folder, engine) = engine();
+        let (entry, items) = interrupted_move(&engine);
+        let next = next_run(&folder, &engine);
+        let (shown, refused) = with_closed_history(&next, || {
+            (entries(&next).remove(0), next.undo(entry.id, None))
+        });
+        // The page shows where the items are, although the file does not contain it.
+        assert_eq!(shown.outcome, Outcome::Unknown);
+        let Action::Trash { items: found } = &shown.action else {
+            unreachable!();
+        };
+        let trashed = engine.home.join(".Trash/moved.log");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].place, Place::Trash { path: trashed });
+        assert_eq!(found[1].place, Place::Unknown);
+        // The reason is the history, and the item is still in the Trash.
+        assert!(matches!(refused, Err(Error::File { .. })), "{refused:?}");
+        assert!(!items[0].path().exists());
+        // The way back needs no restart of the app.
+        next.undo(entry.id, None).unwrap();
+        assert!(items[0].path().exists());
+        assert_eq!(entries(&next)[0].outcome, Outcome::Undone);
+    }
+
+    #[test]
+    fn a_later_recovery_does_not_touch_the_operations_of_this_run() {
+        let (folder, engine) = engine();
+        let record = |location: &str| Record {
+            title: location.to_owned(),
+            commands: Vec::new(),
+            action: Action::Clean {
+                location: location.to_owned(),
+            },
+        };
+        for location in ["one", "two"] {
+            engine.begin(record(location)).unwrap();
+        }
+        let next = next_run(&folder, &engine);
+        with_closed_history(&next, || entries(&next));
+        // Another copy of the app can complete an entry in the meantime.
+        let edit = |entry: &mut Entry| entry.outcome = Outcome::Done;
+        engine.history.edit(1, edit).unwrap();
+        next.begin(record("three")).unwrap();
+        let written = next.history.entries().unwrap().into_iter();
+        let outcomes: Vec<_> = written.map(|entry| entry.outcome).collect();
+        let expected = [Outcome::Running, Outcome::Unknown, Outcome::Done];
+        assert_eq!(outcomes, expected);
+        assert_eq!(entries(&next)[0].outcome, Outcome::Running);
+    }
+
+    #[test]
+    fn the_next_run_completes_an_interrupted_move() {
+        let (folder, engine) = engine();
+        let (entry, items) = interrupted_move(&engine);
+        let trash = engine.home.join(".Trash");
+        let next = next_run(&folder, &engine);
         let completed = entries(&next).remove(0);
         // Nobody knows what happened to the lost item.
         assert_eq!(completed.outcome, Outcome::Unknown);
