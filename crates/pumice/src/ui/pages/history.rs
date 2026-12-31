@@ -412,7 +412,7 @@ fn unknown_result(action: &Action) -> &'static str {
     match action {
         Action::Trash { .. } => "Pumice did not find each item after the move.",
         Action::Task { .. } | Action::Clean { .. } => {
-            "Pumice did not record the result. The command can be complete, because it can continue without Pumice."
+            "Pumice did not record the result. The command can be complete, also if Pumice ended before it."
         }
         Action::Setting { .. } | Action::Agent { .. } => {
             "Pumice did not record the result. The change can be complete."
@@ -663,7 +663,7 @@ mod tests {
             assert_eq!(result(&interrupted).0, "Unknown");
             let reason = unknown_result(&interrupted.action);
             assert!(reason.starts_with("Pumice did not record the result."));
-            assert!(!reason.contains("ended"), "{reason}");
+            assert!(reason.contains("can be complete"), "{reason}");
             let text = check(&interrupted).unwrap();
             assert!(text.contains(expected), "{text}");
         }
