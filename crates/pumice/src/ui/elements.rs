@@ -13,6 +13,7 @@ use gpui_kit::{
         notification::{Notification, NotificationType},
         scroll::Scrollbar,
         spinner::Spinner,
+        tag::{Tag, TagVariant},
         v_flex,
     },
     div, relative,
@@ -53,20 +54,15 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// Shows a short state, such as "Not running".
-pub fn badge(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
+/// Shows a short state, such as "Only reads". A long text ends with an ellipsis.
+pub fn badge(text: impl Into<SharedString>, variant: TagVariant) -> Tag {
+    Tag::new()
+        .with_variant(variant)
+        .outline()
         .flex_none()
         .max_w_64()
-        .truncate()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .bg(color.opacity(0.08))
         .text_size(CAPTION)
-        .text_color(color)
-        .child(text.into())
+        .child(div().min_w_0().truncate().child(text.into()))
 }
 
 /// Explains in the middle of a page why the page is empty, or what the user can do.

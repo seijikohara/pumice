@@ -8,6 +8,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         spinner::Spinner,
+        tag::TagVariant,
         v_flex,
     },
     div,
@@ -76,9 +77,9 @@ impl SymptomsPage {
                     }
                 })
                 .child((index + 1).to_string());
-            let color = match impact {
-                Impact::Deletes => level_color(Level::Attention, cx),
-                _ => theme.muted_foreground,
+            let variant = match impact {
+                Impact::Deletes => TagVariant::Warning,
+                _ => TagVariant::Secondary,
             };
             v_flex()
                 .border_t_1()
@@ -92,7 +93,7 @@ impl SymptomsPage {
                         .child(div().flex_1().min_w_0().font_semibold().child(title))
                         // The explanation of the step names the effect, too.
                         .when(!is_narrow, |this| {
-                            this.child(badge(impact_label(impact), color))
+                            this.child(badge(impact_label(impact), variant))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle(index, cx))),
                 )
