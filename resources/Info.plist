@@ -27,7 +27,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSAppDataUsageDescription</key>
-	<string>Pumice measures the disk image of Docker Desktop, and never changes it.</string>
+	<string>Pumice measures the disk image of Docker Desktop and the large files of other apps, and never changes them.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Pumice measures files in the Desktop folder, and moves only the files that you select to the Trash.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

@@ -11,14 +11,14 @@ use std::{
 };
 
 use pumice_core::{
-    Action, AgentStatus, Backup, Battery, CARGO_TARGETS, Control, DAMAGED_PREFERENCES, DiskSpace,
-    Entry, Error, FileVault, LARGE_FILES, Location, MemoryPressure, Outcome, Overview, Owner,
-    Place, Power, Readings, SETTINGS, SettingId, Signer, StartupItem, StartupKind, StartupProblem,
-    StartupState, TaskId, TrashedItem, Trigger, Updates, Value,
+    APP_FILES, Action, AgentStatus, Backup, Battery, CARGO_TARGETS, Control, DAMAGED_PREFERENCES,
+    DiskSpace, Entry, Error, FileVault, LARGE_FILES, Location, MemoryPressure, Outcome, Overview,
+    Owner, Place, Power, Readings, SETTINGS, SettingId, Signer, StartupItem, StartupKind,
+    StartupProblem, StartupState, TaskId, TrashedItem, Trigger, Updates, Value,
 };
 use pumice_macos::{
-    AppProblem, AppReport, DamagedPreferences, Item, LocationReport, LocationState, Machine,
-    SettingState, StartupReport, TrashReport, Usage,
+    AppProblem, AppReport, DamagedPreferences, FileQuery, FileSearch, Item, LocationReport,
+    LocationState, Machine, SettingState, StartupReport, TrashReport, Usage,
 };
 
 use crate::{format, mac::Mac};
@@ -30,6 +30,18 @@ const DAY: u64 = 24 * HOUR;
 /// The items of a location: the name, the size in MB, the number of files, and
 /// the days since the last use.
 type Items = &'static [(&'static str, u64, u64, u64)];
+
+/// The large files of apps and tools in the home folder.
+const APP_ITEMS: Items = &[
+    (
+        "Library/Containers/com.example.harbor/Data/Library/Harbor.sqlite",
+        2_860,
+        1,
+        0,
+    ),
+    (".vagrant.d/boxes/disk.vmdk", 1_730, 1, 204),
+];
+const APP_OWNERS: [(&str, &str); 2] = [("Harbor.sqlite", "Harbor"), ("disk.vmdk", ".vagrant.d")];
 
 /// The locations that this Mac has.
 const FOLDERS: &[(&str, Items)] = &[
@@ -119,6 +131,8 @@ struct State {
     failure: Option<&'static str>,
     /// Whether the history refuses the result of each operation.
     is_history_closed: bool,
+    /// Whether a search for large files ends at a limit.
+    is_search_short: bool,
 }
 
 impl Default for State {
@@ -135,6 +149,7 @@ impl Default for State {
             calls: Vec::new(),
             failure: None,
             is_history_closed: false,
+            is_search_short: false,
         }
     }
 }
@@ -179,6 +194,11 @@ impl InventedMac {
     /// Lets the history refuse the result of all later operations.
     pub fn close_history(&self) {
         self.state().is_history_closed = true;
+    }
+
+    /// Lets all later searches for large files end at a limit.
+    pub fn shorten_searches(&self) {
+        self.state().is_search_short = true;
     }
 
     /// Adds a damaged file, and an entry of a later version of the app.
@@ -356,11 +376,12 @@ impl Mac for InventedMac {
     fn find_large_files(
         &self,
         folders: &[PathBuf],
-        min_size: u64,
+        query: FileQuery,
         _: &Control,
-    ) -> Result<LocationReport, Error> {
+    ) -> Result<FileSearch, Error> {
         let library = home().join("Library");
-        if let Some(path) = folders.iter().find(|folder| folder.starts_with(&library)) {
+        let refused = folders.iter().find(|folder| folder.starts_with(&library));
+        if let Some(path) = refused.filter(|_| !query.includes_apps) {
             return Err(Error::NotSearchable {
                 path: path.clone(),
                 reason: "Apps keep their data in your Library folder".to_owned(),
@@ -370,10 +391,30 @@ impl Mac for InventedMac {
             ("Movies/Coast walk.mov", 6_240, 1, 160),
             ("Documents/Scans 2024.zip", 1_410, 1, 420),
         ];
-        let mut report = self.report(&LARGE_FILES, LocationState::Complete, &home(), items);
-        report.items.retain(|item| item.usage().size >= min_size);
-        report.usage.size = report.items.iter().map(|item| item.usage().size).sum();
-        Ok(report)
+        let search = |location, items| {
+            let mut report = self.report(location, LocationState::Complete, &home(), items);
+            report
+                .items
+                .retain(|item| item.usage().size >= query.min_size);
+            report.usage.size = report.items.iter().map(|item| item.usage().size).sum();
+            report
+        };
+        let apps = query.includes_apps.then(|| {
+            let mut report = search(&APP_FILES, APP_ITEMS);
+            for item in &mut report.items {
+                let name = format::name(item.path());
+                let owner = APP_OWNERS.iter().find(|(file, _)| *file == name);
+                *item = item
+                    .clone()
+                    .with_owner(owner.map_or("", |(_, owner)| owner));
+            }
+            report
+        });
+        Ok(FileSearch {
+            personal: search(&LARGE_FILES, items),
+            apps,
+            is_complete: !self.state().is_search_short,
+        })
     }
 
     fn trash(&self, items: &[Item]) -> Result<TrashReport, Error> {

@@ -10,12 +10,24 @@ use std::{
 };
 
 use objc2::rc::autoreleasepool;
+use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{
-    NSNumber, NSURL, NSURLIsPackageKey, NSURLIsUbiquitousItemKey, NSURLResourceKey,
+    NSNumber, NSString, NSURL, NSURLIsPackageKey, NSURLIsUbiquitousItemKey, NSURLResourceKey,
 };
-use pumice_core::{LOCATIONS, Location, Removal};
+use pumice_core::{Group, LOCATIONS, Location, Removal};
 
 const LIBRARY: &str = "Library";
+/// The folders in the Library folder that contain one folder for each app.
+const SHARED_FOLDERS: [&str; 5] = [
+    "Application Support",
+    "Caches",
+    "Containers",
+    "Group Containers",
+    "Logs",
+];
+/// The folder in the Library folder with the files of iCloud Drive, and its name in
+/// the Finder.
+const CLOUD_FOLDER: (&str, &str) = ("Mobile Documents", "iCloud Drive");
 /// The extensions of folders that the user sees as one file. macOS knows only the
 /// packages of the installed apps, so this list adds the common ones.
 const PACKAGES: [&str; 19] = [
@@ -117,6 +129,72 @@ fn has_flag(path: &Path, key: &NSURLResourceKey) -> bool {
     })
 }
 
+/// Returns whether the path is in the Library folder, or in a hidden folder directly
+/// in the home folder. Apps and tools keep their data there.
+pub(crate) fn is_app_data(home: &Path, path: &Path) -> bool {
+    path.strip_prefix(home)
+        .ok()
+        .and_then(|relative| relative.components().next())
+        .is_some_and(|first| {
+            let first = first.as_os_str();
+            first == LIBRARY || is_hidden(first)
+        })
+}
+
+/// Returns the name of the app or the tool that a file belongs to. The names of the
+/// folders decide, so the result can be the name of a folder. `app_name` finds an app
+/// by its identifier.
+pub(crate) fn owner(
+    home: &Path,
+    path: &Path,
+    app_name: &mut dyn FnMut(&str) -> Option<String>,
+) -> String {
+    let location = LOCATIONS.iter().find(|location| {
+        let folder = home.join(location.path);
+        location.group != Group::Logs && is_app_data(home, &folder) && path.starts_with(folder)
+    });
+    if let Some(location) = location {
+        return location.title.to_owned();
+    }
+    let relative = path.strip_prefix(home).unwrap_or(path);
+    let mut parts = relative.iter();
+    if !relative.starts_with(LIBRARY) {
+        let hidden = parts.find(|name| is_hidden(name));
+        return hidden.unwrap_or_default().display().to_string();
+    }
+    // The last part is the file itself.
+    let folders: Vec<&OsStr> = relative.parent().unwrap_or(relative).iter().collect();
+    match folders[..] {
+        [_, folder, ..] if folder == CLOUD_FOLDER.0 => CLOUD_FOLDER.1.to_owned(),
+        [_, folder, name, ..] if SHARED_FOLDERS.iter().any(|shared| folder == *shared) => {
+            let name = name.to_string_lossy();
+            let app = identifiers(&name).find_map(app_name);
+            app.unwrap_or_else(|| name.into_owned())
+        }
+        [_, folder, ..] => folder.display().to_string(),
+        _ => LIBRARY.to_owned(),
+    }
+}
+
+/// Returns the parts of a folder name that can be the identifier of an app. The name
+/// of a group starts with the number of the developer or with a prefix, such as
+/// `group.com.example.app`.
+fn identifiers(name: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(name), |name| Some(name.split_once('.')?.1))
+        .filter(|name| name.contains('.'))
+}
+
+/// Returns the name of an installed app.
+pub(crate) fn app_name(identifier: &str) -> Option<String> {
+    autoreleasepool(|_| {
+        let identifier = NSString::from_str(identifier);
+        let app =
+            NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&identifier)?;
+        let path = app.to_file_path()?;
+        Some(path.file_stem()?.display().to_string())
+    })
+}
+
 /// Returns the folders of the catalog that Pumice never moves to the Trash.
 pub(crate) fn untouchable_folders(home: &Path) -> impl Iterator<Item = (PathBuf, &Location)> {
     LOCATIONS
@@ -164,6 +242,11 @@ fn reason(home: &Path, path: &Path, container: &Path) -> Option<String> {
             ));
         }
     }
+    reason_against_part(home, container)
+}
+
+/// Returns why the search does not read a part of a package.
+pub(crate) fn reason_against_part(home: &Path, container: &Path) -> Option<String> {
     let package = package_of(home, container)?;
     let name = package.file_name().unwrap_or_default().display();
     Some(format!(
@@ -198,6 +281,56 @@ mod tests {
             assert_eq!(reason_against_move(home, &path), None);
         }
         assert_eq!(reason_against_search(home, home), None);
+    }
+
+    #[test]
+    fn the_folders_name_the_owner() {
+        let home = Path::new("/Users/mina");
+        let mut app_name = |id: &str| (id == "com.example.harbor").then(|| "Harbor".to_owned());
+        for (path, expected) in [
+            ("Library/Containers/com.example.harbor/Data/a", "Harbor"),
+            (
+                "Library/Group Containers/A1B2C3D4E5.com.example.harbor/a",
+                "Harbor",
+            ),
+            (
+                "Library/Group Containers/group.com.example.harbor/a",
+                "Harbor",
+            ),
+            (
+                "Library/Caches/com.example.removed/a",
+                "com.example.removed",
+            ),
+            (
+                "Library/Application Support/Sketchbook/.cache/a",
+                "Sketchbook",
+            ),
+            ("Library/Application Support/a.db", "Application Support"),
+            (
+                "Library/Mobile Documents/com~apple~CloudDocs/a",
+                "iCloud Drive",
+            ),
+            ("Library/Mail/V10/a", "Mail"),
+            ("Library/Logs/Harbor/a.log", "Harbor"),
+            ("Library/a", "Library"),
+            (
+                "Library/Containers/com.docker.docker/Data/vms/0/a",
+                "Docker disk image",
+            ),
+            (".Trash/film.mov", "Trash"),
+            (".vagrant.d/boxes/a", ".vagrant.d"),
+            ("git/harbor/.git/objects/a", ".git"),
+            ("Downloads/.recording", ".recording"),
+        ] {
+            let owner = owner(home, &home.join(path), &mut app_name);
+            assert_eq!(owner, expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn macos_knows_the_name_of_an_app() {
+        assert_eq!(app_name("com.apple.finder").as_deref(), Some("Finder"));
+        assert_eq!(app_name("io.github.seijikohara.pumice.tests"), None);
     }
 
     #[test]

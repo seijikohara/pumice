@@ -1,23 +1,27 @@
 //! Finds the items that use disk space.
 
 use std::{
+    cmp::Reverse,
+    collections::HashMap,
     fs::{self, File, Metadata},
     io,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use pumice_core::{
-    CARGO_TARGETS, Control, Error, Group, LARGE_FILES, LOCATIONS, Location, Parts, Removal,
+    APP_FILES, CARGO_TARGETS, Control, Error, Group, LARGE_FILES, LOCATIONS, Location, Parts,
+    Removal,
 };
 
 use crate::{
     boundary::{
-        has_extension, is_hidden, is_in_cloud, is_library, is_package, package_of,
-        reason_against_search, untouchable_folders,
+        app_name, has_extension, is_app_data, is_hidden, is_in_cloud, is_library, is_package,
+        owner, package_of, reason_against_part, reason_against_search, untouchable_folders,
     },
     folder::{EntryKind, FolderEntry, FolderReader, open_folder, private_size},
-    parallel,
+    parallel::{self, Deadline},
     usage::{Reader, Tally, Usage, measure},
 };
 
@@ -58,6 +62,7 @@ pub struct Item {
     usage: Usage,
     identity: Identity,
     is_in_cloud: bool,
+    owner: Option<String>,
 }
 
 impl Item {
@@ -82,6 +87,12 @@ impl Item {
         self.is_in_cloud
     }
 
+    /// Returns the name of the app or the tool that the item belongs to. Only the
+    /// items of `APP_FILES` have an owner.
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
     /// Returns whether Pumice can move the item to the Trash.
     pub fn can_trash(&self) -> bool {
         self.location.removal == Removal::Trash
@@ -97,6 +108,16 @@ impl Item {
             usage,
             identity: Identity { device: 0, file: 0 },
             is_in_cloud: false,
+            owner: None,
+        }
+    }
+
+    /// Returns the item with the given owner.
+    #[cfg(feature = "testing")]
+    pub fn with_owner(self, owner: &str) -> Self {
+        Self {
+            owner: Some(owner.to_owned()),
+            ..self
         }
     }
 
@@ -130,6 +151,7 @@ impl Item {
             usage: tally.usage(),
             identity: Identity::from(&metadata),
             is_in_cloud: false,
+            owner: None,
         })
     }
 }
@@ -185,11 +207,7 @@ impl LocationReport {
         }
     }
 
-    fn new(
-        location: &'static Location,
-        found: Vec<(PathBuf, Identity, Tally)>,
-        unreadable: Tally,
-    ) -> Self {
+    fn new(location: &'static Location, found: Vec<MeasuredItem>, unreadable: Tally) -> Self {
         let mut total = unreadable;
         let mut items: Vec<Item> = found
             .into_iter()
@@ -201,6 +219,7 @@ impl LocationReport {
                     usage: tally.usage(),
                     identity,
                     is_in_cloud: false,
+                    owner: None,
                 }
             })
             .filter(|item| item.usage.size > 0 || item.usage.unreadable > 0)
@@ -222,12 +241,51 @@ impl LocationReport {
     }
 }
 
+/// The files that a search looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileQuery {
+    /// The size of the smallest file in bytes.
+    pub min_size: u64,
+    /// Whether the search also reads the Library folder and hidden folders.
+    pub includes_apps: bool,
+}
+
+/// The result of a search for large files.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileSearch {
+    /// The files of the user.
+    pub personal: LocationReport,
+    /// The files of apps and tools, if the search included them. Pumice only shows
+    /// them.
+    pub apps: Option<LocationReport>,
+    /// Whether the search read all folders. A search ends at a limit of its time and
+    /// of its number of files.
+    pub is_complete: bool,
+}
+
+/// The limits of a search for large files. The Library folder can contain some
+/// million files, so the time and the memory need a limit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    /// The time for the search and for the measurement of the packages.
+    pub time: Duration,
+    /// The number of files in each report. The largest files stay.
+    pub files: usize,
+    /// The number of packages that the search measures.
+    pub packages: usize,
+}
+
+/// An item with its space on the disk.
+type MeasuredItem = (PathBuf, Identity, Tally);
+
 /// The items that a scan found. The scan measures the folders later.
 #[derive(Default)]
 struct Found {
-    files: Vec<(PathBuf, Identity, Tally)>,
+    files: Vec<MeasuredItem>,
     folders: Vec<(PathBuf, Identity)>,
     unreadable: Tally,
+    /// Whether a limit removed items.
+    is_shortened: bool,
 }
 
 impl Found {
@@ -238,22 +296,69 @@ impl Found {
         self.files.push((path, Identity { device, file }, tally));
     }
 
-    /// Measures the folders. Items below the minimum size disappear.
     fn report(
         mut self,
         location: &'static Location,
-        min_size: u64,
         control: &Control,
     ) -> Result<LocationReport, Error> {
-        let paths = self.folders.iter().map(|(path, _)| path.clone()).collect();
-        let tallies = measure(paths, control)?;
-        let folders = self.folders.into_iter().zip(tallies);
+        self.measure_folders(0, control, &Deadline::default())?;
+        Ok(LocationReport::new(location, self.files, self.unreadable))
+    }
+
+    /// Measures the folders, and adds them to the files. Folders below the minimum size
+    /// disappear.
+    fn measure_folders(
+        &mut self,
+        min_size: u64,
+        control: &Control,
+        deadline: &Deadline,
+    ) -> Result<(), Error> {
+        let folders = std::mem::take(&mut self.folders);
+        let paths = folders.iter().map(|(path, _)| path.clone()).collect();
+        let tallies = measure(paths, control, deadline)?;
         self.files.extend(
             folders
+                .into_iter()
+                .zip(tallies)
                 .map(|((path, identity), tally)| (path, identity, tally))
                 .filter(|(.., tally)| min_size == 0 || tally.clone().usage().size >= min_size),
         );
-        Ok(LocationReport::new(location, self.files, self.unreadable))
+        Ok(())
+    }
+
+    /// Separates the files of the user from the files of apps and tools. Only the
+    /// largest files of both groups stay.
+    fn split(
+        &mut self,
+        limit: usize,
+        belongs_to_app: impl Fn(&Path) -> bool,
+    ) -> (Vec<MeasuredItem>, Vec<MeasuredItem>) {
+        let files = std::mem::take(&mut self.files);
+        let (mut apps, mut personal): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|(path, ..)| belongs_to_app(path));
+        for files in [&mut apps, &mut personal] {
+            if files.len() > limit {
+                files.sort_by_cached_key(|(.., tally)| Reverse(tally.clone().usage().size));
+                files.truncate(limit);
+                self.is_shortened = true;
+            }
+        }
+        (personal, apps)
+    }
+
+    /// Removes the smallest files while a thread searches, so the memory stays small.
+    fn shorten(&mut self, limits: Limits, belongs_to_app: impl Fn(&Path) -> bool) {
+        // Each of the two groups can have the full number of files.
+        if self.files.len() > 4 * limits.files {
+            let (personal, apps) = self.split(limits.files, belongs_to_app);
+            self.files = personal;
+            self.files.extend(apps);
+        }
+        if self.folders.len() > limits.packages {
+            self.folders.truncate(limits.packages);
+            self.is_shortened = true;
+        }
     }
 }
 
@@ -269,7 +374,7 @@ pub(crate) fn scan(
     }
     let root = home.join(location.path);
     match list(&root, location.parts) {
-        Ok(found) => found.report(location, 0, control),
+        Ok(found) => found.report(location, control),
         Err(error) => Ok(LocationReport::empty(location, error.into())),
     }
 }
@@ -322,16 +427,21 @@ fn list(root: &Path, parts: Parts) -> io::Result<Found> {
 }
 
 /// Searches a folder tree. The function decides about the entries of each folder,
-/// and returns whether the search enters a subfolder.
+/// and returns whether the search enters a subfolder. After the deadline, the search
+/// ends with the items until then.
 fn search(
     roots: Vec<PathBuf>,
     control: &Control,
+    deadline: &Deadline,
     visit: impl Fn(&Path, &File, u64, &[FolderEntry], &mut Found) -> Vec<PathBuf> + Sync,
 ) -> Result<Found, Error> {
     let states = parallel::run(
         roots,
         control,
         |path: PathBuf, state: &mut Reader<Found>, more| {
+            if deadline.is_over() {
+                return;
+            }
             let content = open_folder(&path).and_then(|folder| {
                 let entries = state.folders.read(&folder)?;
                 Ok((folder.metadata()?.dev(), folder, entries))
@@ -353,8 +463,14 @@ fn search(
         found.files.extend(state.result.files);
         found.folders.extend(state.result.folders);
         found.unreadable.merge(state.result.unreadable);
+        found.is_shortened |= state.result.is_shortened;
     }
     Ok(found)
+}
+
+/// Returns whether the entry is a folder on the same disk with its contents.
+fn is_enterable(entry: &FolderEntry) -> bool {
+    entry.kind == EntryKind::Folder && !entry.is_mount_point && !entry.is_dataless
 }
 
 /// Returns the subfolders that a search can enter.
@@ -370,12 +486,7 @@ fn subfolders<'a>(
         } else {
             enters_hidden || !is_hidden(&entry.name)
         };
-        entry.kind == EntryKind::Folder
-            && !entry.is_mount_point
-            && !entry.is_dataless
-            && is_open
-            && entry.name != NODE_MODULES
-            && entry.name != GIT_DATA
+        is_enterable(entry) && is_open && entry.name != NODE_MODULES && entry.name != GIT_DATA
     })
 }
 
@@ -408,6 +519,7 @@ pub(crate) fn find_cargo_targets(
     let found = search(
         resolve_roots(home, roots)?,
         control,
+        &Deadline::default(),
         |path, _, device, entries, found| {
             let is_project = entries
                 .iter()
@@ -431,32 +543,53 @@ pub(crate) fn find_cargo_targets(
                 .collect()
         },
     )?;
-    found.report(&CARGO_TARGETS, 0, control)
+    found.report(&CARGO_TARGETS, control)
 }
 
-/// Searches for the large files of the user. The search does not enter the folders of
-/// apps and tools, and it finds a package only as a whole.
+/// Searches for the large files of the user. The search finds a package only as a
+/// whole. It enters the folders of apps and tools only if the query includes them.
 ///
 /// # Errors
 ///
-/// Returns [`Error::NotSearchable`] if a folder contains the data of apps or tools.
+/// Returns [`Error::NotSearchable`] if the query leaves out a folder.
 pub(crate) fn find_large_files(
     home: &Path,
     folders: &[PathBuf],
-    min_size: u64,
+    query: FileQuery,
+    limits: Limits,
     control: &Control,
-) -> Result<LocationReport, Error> {
+) -> Result<FileSearch, Error> {
+    let FileQuery {
+        min_size,
+        includes_apps,
+    } = query;
     let roots = resolve_roots(home, folders)?;
     for root in &roots {
-        if let Some(reason) = reason_against_search(home, root) {
+        let reason = if includes_apps && is_app_data(home, root) {
+            reason_against_part(home, root)
+        } else {
+            reason_against_search(home, root)
+        };
+        if let Some(reason) = reason {
             let path = root.clone();
             return Err(Error::NotSearchable { path, reason });
         }
     }
     let untouchable: Vec<PathBuf> = untouchable_folders(home).map(|(path, _)| path).collect();
-    let mut found = search(roots, control, |path, handle, device, entries, found| {
+    // The user can select a hidden folder in another folder. Only the hidden folders
+    // below it belong to a tool.
+    let belongs_to_app = |path: &Path| {
+        includes_apps
+            && (is_app_data(home, path)
+                || roots
+                    .iter()
+                    .find_map(|root| path.strip_prefix(root).ok())
+                    .is_some_and(|relative| relative.iter().any(is_hidden)))
+    };
+    let deadline = Deadline::after(limits.time);
+    let visit = |path: &Path, handle: &File, device, entries: &[FolderEntry], found: &mut Found| {
         // Another part of Pumice shows the caches.
-        if entries.iter().any(|entry| entry.name == CACHE_MARK) {
+        if !belongs_to_app(path) && entries.iter().any(|entry| entry.name == CACHE_MARK) {
             return Vec::new();
         }
         let mut large = entries
@@ -464,7 +597,7 @@ pub(crate) fn find_large_files(
             .filter(|entry| {
                 entry.kind == EntryKind::File
                     && entry.allocated >= min_size
-                    && !is_hidden(&entry.name)
+                    && (includes_apps || !is_hidden(&entry.name))
             })
             .peekable();
         // An app can mark a folder without an extension as a package.
@@ -479,11 +612,18 @@ pub(crate) fn find_large_files(
         for entry in large {
             found.add_file(path.join(&entry.name), device, entry, handle);
         }
-        subfolders(home, path, entries, false)
-            .filter(|entry| !is_library(&entry.name))
-            .filter_map(|entry| {
+        let personal = subfolders(home, path, entries, false).map(|entry| (entry, false));
+        let apps = entries.iter().filter(|entry| is_enterable(entry));
+        let apps = apps.filter(|entry| belongs_to_app(&path.join(&entry.name)));
+        let apps = apps.map(|entry| (entry, true));
+        let is_personal = !belongs_to_app(path);
+        let subfolders = personal
+            .filter(|_| is_personal)
+            .chain(apps)
+            .filter(|(entry, _)| !is_library(&entry.name))
+            .filter_map(|(entry, is_app)| {
                 let folder = path.join(&entry.name);
-                if untouchable.contains(&folder) {
+                if !is_app && untouchable.contains(&folder) {
                     None
                 } else if entry.name.as_encoded_bytes().contains(&b'.') && is_package(&folder) {
                     let file = entry.file_id;
@@ -493,12 +633,38 @@ pub(crate) fn find_large_files(
                     Some(folder)
                 }
             })
-            .collect()
-    })?;
+            .collect();
+        found.shorten(limits, belongs_to_app);
+        subfolders
+    };
+    let mut found = search(roots.clone(), control, &deadline, visit)?;
     // Two parts of a package lead to the same folder.
     found.folders.sort_by(|(a, _), (b, _)| a.cmp(b));
     found.folders.dedup();
-    found.report(&LARGE_FILES, min_size, control)
+    // Each thread kept its own number of packages.
+    found.shorten(limits, belongs_to_app);
+    found.measure_folders(min_size, control, &deadline)?;
+    let (personal, apps) = found.split(limits.files, belongs_to_app);
+    let is_complete = !found.is_shortened && !deadline.was_reached();
+    let personal = LocationReport::new(&LARGE_FILES, personal, found.unreadable);
+    let apps = includes_apps.then(|| {
+        let mut report = LocationReport::new(&APP_FILES, apps, Tally::default());
+        // Many files belong to the same app, and macOS needs some time for each answer.
+        let mut names: HashMap<String, Option<String>> = HashMap::new();
+        let mut name = |identifier: &str| {
+            let name = names.entry(identifier.to_owned());
+            name.or_insert_with(|| app_name(identifier)).clone()
+        };
+        for item in &mut report.items {
+            item.owner = Some(owner(home, &item.path, &mut name));
+        }
+        report
+    });
+    Ok(FileSearch {
+        personal,
+        apps,
+        is_complete,
+    })
 }
 
 #[cfg(test)]
@@ -588,7 +754,12 @@ mod tests {
         let (_folder, home) = home();
         write(&home.join("Documents/thesis.txt"), SIZE);
         write(&home.join("Library/Preferences/com.example.plist"), SIZE);
-        for id in ["cargo-targets", "large-files", "damaged-preferences"] {
+        for id in [
+            "cargo-targets",
+            "large-files",
+            "app-files",
+            "damaged-preferences",
+        ] {
             let report = scan_id(&home, id);
             assert_eq!(report.state, LocationState::Missing);
             assert!(report.items.is_empty());
@@ -648,20 +819,180 @@ mod tests {
         write(&home.join("git/target/app"), 4 * SIZE);
         write(&home.join("git/target").join(CACHE_MARK), 43);
         let min_size = SIZE as u64 * 3 / 2;
-        let report = find_large_files(
-            &home,
-            std::slice::from_ref(&home),
+        let query = FileQuery {
             min_size,
-            &Control::default(),
-        )
-        .unwrap();
+            includes_apps: false,
+        };
+        let report = search_files(&home, "", query).unwrap().personal;
         assert_eq!(names(&report, &home), ["Movies/film.mov", "VMs/linux.utm"]);
         assert!(!report.items[0].is_in_cloud());
     }
 
+    const LIMITS: Limits = Limits {
+        time: Duration::from_secs(60),
+        files: 100,
+        packages: 100,
+    };
+
+    fn search_files(home: &Path, folder: &str, query: FileQuery) -> Result<FileSearch, Error> {
+        find_large_files(
+            home,
+            &[home.join(folder)],
+            query,
+            LIMITS,
+            &Control::default(),
+        )
+    }
+
     fn large_files(home: &Path, folder: &str) -> Result<LocationReport, Error> {
-        let folders = [home.join(folder)];
-        find_large_files(home, &folders, SIZE as u64, &Control::default())
+        let query = FileQuery {
+            min_size: SIZE as u64,
+            includes_apps: false,
+        };
+        let search = search_files(home, folder, query)?;
+        assert_eq!(search.apps, None);
+        Ok(search.personal)
+    }
+
+    /// Searches also the Library folder and hidden folders.
+    const ALL_FILES: FileQuery = FileQuery {
+        min_size: SIZE as u64,
+        includes_apps: true,
+    };
+
+    #[test]
+    fn the_files_of_apps_have_an_owner_and_stay() {
+        let (_folder, home) = home();
+        write(&home.join("Movies/film.mov"), 9 * SIZE);
+        let files = [
+            ("Library/Containers/com.apple.finder/Data/cache", "Finder"),
+            (
+                "Library/Application Support/Sketchbook/library.db",
+                "Sketchbook",
+            ),
+            (".ollama/models/blob", ".ollama"),
+            ("git/project/.git/objects/pack/a.pack", ".git"),
+            ("Documents/.recording", ".recording"),
+            (
+                "Library/Developer/Xcode/DerivedData/App/index",
+                "Xcode derived data",
+            ),
+        ];
+        for (index, (path, _)) in files.iter().enumerate() {
+            write(&home.join(path), (8 - index) * SIZE);
+        }
+        // The other rules of the search stay.
+        write(&home.join("git/target/app"), 9 * SIZE);
+        write(&home.join("git/target").join(CACHE_MARK), 43);
+        write(&home.join("go/pkg/mod/example.com/data"), 9 * SIZE);
+        write(&home.join("git/node_modules/data"), 9 * SIZE);
+        let search = search_files(&home, "", ALL_FILES).unwrap();
+        assert!(search.is_complete);
+        assert_eq!(names(&search.personal, &home), ["Movies/film.mov"]);
+        assert_eq!(search.personal.items[0].owner(), None);
+        let apps = search.apps.unwrap();
+        assert_eq!(names(&apps, &home), files.map(|(path, _)| path));
+        let owners: Vec<_> = apps.items.iter().filter_map(Item::owner).collect();
+        assert_eq!(owners, files.map(|(_, owner)| owner));
+        for item in &apps.items {
+            assert!(!item.can_trash());
+            let error = crate::trash::move_to_trash(&home, item).unwrap_err();
+            assert!(matches!(error, Error::NotRemovable(_)), "{error}");
+            assert!(item.path().exists());
+        }
+    }
+
+    #[test]
+    fn a_folder_of_an_app_is_searchable_with_the_option() {
+        let (_folder, home) = home();
+        write(&home.join("Library/Mail/V10/message"), SIZE);
+        write(&home.join("git/.worktrees/film.mov"), SIZE);
+        write(&home.join("go/pkg/mod/data"), SIZE);
+        let search = search_files(&home, "Library", ALL_FILES).unwrap();
+        assert!(search.personal.items.is_empty());
+        let apps = search.apps.unwrap();
+        assert_eq!(names(&apps, &home), ["Library/Mail/V10/message"]);
+        assert_eq!(apps.items[0].owner(), Some("Mail"));
+        // The user selected the folder, so its files belong to the user as before.
+        let search = search_files(&home, "git/.worktrees", ALL_FILES).unwrap();
+        assert_eq!(names(&search.personal, &home), ["git/.worktrees/film.mov"]);
+        // Only the command of the tool removes the folder.
+        let error = search_files(&home, "go/pkg/mod", ALL_FILES).unwrap_err();
+        assert!(matches!(error, Error::NotSearchable { .. }));
+    }
+
+    #[test]
+    fn a_search_keeps_the_largest_files_up_to_its_limit() {
+        let (_folder, home) = home();
+        for index in 1..=30 {
+            write(&home.join(format!("Movies/{index:02}.mov")), index * SIZE);
+            write(&home.join(format!("Library/App/{index:02}")), index * SIZE);
+        }
+        let find = |files| {
+            let limits = Limits { files, ..LIMITS };
+            let folders = [home.clone()];
+            find_large_files(&home, &folders, ALL_FILES, limits, &Control::default()).unwrap()
+        };
+        let search = find(3);
+        assert!(!search.is_complete);
+        let expected = ["Movies/30.mov", "Movies/29.mov", "Movies/28.mov"];
+        assert_eq!(names(&search.personal, &home), expected);
+        assert_eq!(search.apps.unwrap().items.len(), 3);
+        let search = find(30);
+        assert!(search.is_complete);
+        assert_eq!(search.personal.items.len(), 30);
+        // Some threads can have more files than the list before the end of the search.
+        let mut found = Found::default();
+        for index in 0..5 {
+            let entry = FolderEntry {
+                name: index.to_string().into(),
+                kind: EntryKind::File,
+                file_id: index,
+                used_at: 0,
+                allocated: index,
+                links: 1,
+                clone_id: index,
+                clones: 1,
+                may_share: false,
+                is_mount_point: false,
+                is_dataless: false,
+            };
+            let mut tally = Tally::default();
+            tally.add(&entry, || Ok(0));
+            let identity = Identity {
+                device: 0,
+                file: index,
+            };
+            found
+                .files
+                .push((home.join(index.to_string()), identity, tally));
+            found.folders.push((home.join(index.to_string()), identity));
+        }
+        let limits = Limits {
+            files: 1,
+            packages: 2,
+            ..LIMITS
+        };
+        found.shorten(limits, |_| false);
+        assert!(found.is_shortened);
+        assert_eq!(found.files[0].0, home.join("4"));
+        assert_eq!((found.files.len(), found.folders.len()), (1, 2));
+    }
+
+    #[test]
+    fn a_search_without_time_ends() {
+        let (_folder, home) = home();
+        write(&home.join("Movies/film.mov"), SIZE);
+        write(&home.join("VMs/linux.utm/disk"), SIZE);
+        let limits = Limits {
+            time: Duration::ZERO,
+            ..LIMITS
+        };
+        let folders = [home.clone()];
+        let search =
+            find_large_files(&home, &folders, ALL_FILES, limits, &Control::default()).unwrap();
+        assert!(!search.is_complete);
+        assert!(search.personal.items.is_empty());
     }
 
     #[test]

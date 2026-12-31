@@ -2,14 +2,49 @@
 
 use std::{
     num::NonZero,
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
+    time::{Duration, Instant},
 };
 
 use pumice_core::{Control, Error};
 
 /// The number of threads. More threads wait for each other in the file system.
 const MAX_THREADS: usize = 8;
+
+/// The end of the time for some work. The work keeps the results until then.
+#[derive(Debug, Default)]
+pub(crate) struct Deadline {
+    /// `None` means that the work has no limit.
+    end: Option<Instant>,
+    was_reached: AtomicBool,
+}
+
+impl Deadline {
+    pub fn after(time: Duration) -> Self {
+        Self {
+            end: Some(Instant::now() + time),
+            was_reached: AtomicBool::new(false),
+        }
+    }
+
+    /// Returns whether the caller must leave out a part of the work.
+    pub fn is_over(&self) -> bool {
+        let is_over = self.end.is_some_and(|end| Instant::now() >= end);
+        if is_over {
+            self.was_reached.store(true, Ordering::Relaxed);
+        }
+        is_over
+    }
+
+    /// Returns whether a caller left out a part of the work.
+    pub fn was_reached(&self) -> bool {
+        self.was_reached.load(Ordering::Relaxed)
+    }
+}
 
 /// The jobs that wait, and the number of jobs that are not complete.
 struct Queue<J> {
@@ -131,6 +166,18 @@ mod tests {
             more.push(job + 1);
         });
         assert!(matches!(result, Err(Error::Canceled)));
+    }
+
+    #[test]
+    fn a_deadline_remembers_the_missing_work() {
+        let none = Deadline::default();
+        assert!(!none.is_over());
+        let late = Deadline::after(Duration::from_secs(60));
+        assert!(!late.is_over() && !late.was_reached());
+        let over = Deadline::after(Duration::ZERO);
+        // The work can end before the first check.
+        assert!(!over.was_reached());
+        assert!(over.is_over() && over.was_reached());
     }
 
     #[test]

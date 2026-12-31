@@ -600,6 +600,26 @@ pub const LARGE_FILES: Location = Location {
     )],
 };
 
+/// The large files in the Library folder and in hidden folders. The scan searches for
+/// them if the user selects the option.
+pub const APP_FILES: Location = Location {
+    id: "app-files",
+    group: Group::Personal,
+    title: "Large files of apps and tools",
+    path: "",
+    parts: Parts::Whole,
+    effect: "The files in your Library folder and in hidden folders. Each row names the app or the tool that owns the file.",
+    removal: Removal::ShowOnly(
+        "Pumice does not move these files to the Trash, because a missing file can damage its app. Remove the data in the app that the row names. To find the caches that you can remove, measure the disk.",
+    ),
+    recovery: Recovery::Never,
+    access: Access::Question,
+    sources: &[web(
+        "Free up storage space on Mac",
+        "https://support.apple.com/en-us/102624",
+    )],
+};
+
 /// The preferences files that no app can read.
 pub const DAMAGED_PREFERENCES: Location = Location {
     id: "damaged-preferences",
@@ -620,7 +640,12 @@ pub const DAMAGED_PREFERENCES: Location = Location {
 pub fn location(id: &str) -> Option<&'static Location> {
     LOCATIONS
         .iter()
-        .chain([&CARGO_TARGETS, &LARGE_FILES, &DAMAGED_PREFERENCES])
+        .chain([
+            &CARGO_TARGETS,
+            &LARGE_FILES,
+            &APP_FILES,
+            &DAMAGED_PREFERENCES,
+        ])
         .find(|location| location.id == id)
 }
 
@@ -639,6 +664,7 @@ mod tests {
         assert_eq!(ids.len(), LOCATIONS.len());
         assert_eq!(location("npm").unwrap().title, "npm cache");
         assert_eq!(location("large-files"), Some(&LARGE_FILES));
+        assert_eq!(location("app-files"), Some(&APP_FILES));
         assert_eq!(location("missing"), None);
     }
 

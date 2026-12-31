@@ -257,9 +257,20 @@ Use the clean-up functions of Docker Desktop, or empty the Trash in the Finder.
 
 The search for large files finds only your own files:
 
-- It leaves out the folder Library, hidden folders, caches, and the libraries of Photos and Music.
+- It leaves out your Library folder, hidden folders, caches, and the libraries of Photos and Music.
 - It leaves out the folders that only a tool can clean, such as **Go modules**.
 - It shows a document with many files as one item, such as a Pages document, an app, or a virtual machine.
+
+To see the large files of apps and tools, select **Include the Library folder and hidden folders** before the search.
+The option is off by default, and Pumice does not store it. The files are in the row **Large files of apps and tools**:
+
+- Each file shows its folder, and the app or the tool that it belongs to. If Pumice does not find the app, the row shows the name of a folder.
+- The files cannot move to the Trash, because a missing file can damage its app. Remove the data in the app itself.
+- To see a file, click the button with the folder behind its name. The Finder opens.
+- Some caches have their own row in the list. Pumice counts a file in two rows once.
+
+A search ends after 5 minutes. It lists at most the 10,000 largest files of your own, and as many of apps and tools.
+If a search ends at a limit, a message above the buttons says so. Then select a folder to search a smaller part.
 
 If you select a folder that the search leaves out, the search does not start. A message explains the reason and another way.
 
@@ -446,6 +457,7 @@ macOS protects some folders. Pumice works without the access to them, with these
 | Part of Pumice | Without Full Disk Access |
 | --- | --- |
 | **Downloaded installers**, **Docker disk image**, and the search for large files | macOS can ask for your permission for each folder |
+| **Include the Library folder and hidden folders** | The search leaves out the protected folders, such as the data of Mail |
 | **Trash** and **Backups of iPhone and iPad** | The list can show **Not readable** |
 | The check **Last backup** | It shows **Not available** |
 | **Login items** | The list can be absent |
@@ -490,7 +502,8 @@ It sends nothing to anyone. The [README](../README.md#privacy) describes the con
 | **… changed after the scan, so Pumice did not touch it.** | Measure the folder again, and select the item again. |
 | **… is not a direct part of its folder, so Pumice did not touch it.** | Measure the folder again. If the message stays, a part of the path is a link. Remove the item in the Finder. |
 | **… did not move to the Trash.** | Read the reason behind the message. Quit the app that uses the item, and try again. |
-| **Pumice does not search … for large files.** | The folder contains the data of an app or a tool. Follow the advice in the message, or select another folder. |
+| **Pumice does not search … for large files.** | The folder contains the data of an app or a tool. Follow the advice in the message, or select another folder. To see its files, select **Include the Library folder and hidden folders**. |
+| **The search ended at its limit, so files are missing in the list.** | Click **Select a folder…**, and search a smaller part of your home folder. |
 | **Pumice does not move this item to the Trash.** | The item belongs to an app or a tool. Follow the advice in the message. |
 | **… stays, because Pumice could not write its history.** | Make sure that the disk has free space, and that you can write to `~/Library/Application Support/Pumice`. Then try again. |
 | **… exists again.** | Another item uses the original path. Move it to another place, and click **Undo** again. |

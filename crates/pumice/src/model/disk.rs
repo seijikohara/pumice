@@ -6,8 +6,8 @@ use std::{
 };
 
 use gpui_kit::SharedString;
-use pumice_core::{Control, Group, LOCATIONS, Location};
-use pumice_macos::{Item, LocationReport};
+use pumice_core::{APP_FILES, Control, Group, LOCATIONS, Location};
+use pumice_macos::{FileSearch, Item, LocationReport};
 
 /// The disk space that the app knows.
 #[derive(Default)]
@@ -25,6 +25,8 @@ pub struct Disk {
     pub(super) failure: Option<SharedString>,
     /// The location whose items the last search could not find, and the reason.
     pub(super) search_failure: Option<(&'static Location, SharedString)>,
+    /// Whether the last search for large files ended at a limit.
+    is_search_short: bool,
 }
 
 /// What the app does with the disk now.
@@ -91,14 +93,24 @@ impl Total {
     }
 }
 
-/// Returns the size of some locations in bytes. An item in two of them counts once.
+/// Returns the size of some locations in bytes. An item in two of them counts once. A
+/// large file can also be a part of a cache that is one item.
 fn size_of<'a>(reports: impl Iterator<Item = &'a LocationReport> + Clone) -> u64 {
     let sizes: u64 = reports.clone().map(|report| report.usage.size).sum();
-    let mut paths = HashSet::new();
     let items = reports.flat_map(|report| &report.items);
-    let repeated = items.filter(|item| !paths.insert(item.path()));
+    let all: HashSet<&Path> = items.clone().map(Item::path).collect();
+    let mut paths = HashSet::new();
+    let repeated =
+        items.filter(|item| is_in_folder(item.path(), &all) || !paths.insert(item.path()));
     let repeated: u64 = repeated.map(|item| item.usage().size).sum();
     sizes.saturating_sub(repeated)
+}
+
+/// Returns whether one of the folders contains the path.
+fn is_in_folder(path: &Path, folders: &HashSet<&Path>) -> bool {
+    path.ancestors()
+        .skip(1)
+        .any(|folder| folders.contains(folder))
 }
 
 impl Moved {
@@ -198,6 +210,23 @@ impl Disk {
         self.forget_missing();
     }
 
+    /// Adds the result of a search for large files.
+    pub(super) fn add_files(&mut self, search: FileSearch) {
+        self.is_search_short = !search.is_complete;
+        self.add(search.personal);
+        match search.apps {
+            Some(apps) => self.add(apps),
+            None => self
+                .reports
+                .retain(|report| report.location.id != APP_FILES.id),
+        }
+    }
+
+    /// Returns whether the last search for large files ended at a limit.
+    pub fn is_search_short(&self) -> bool {
+        self.is_search_short
+    }
+
     /// Removes items that are in the Trash now, from each location that contains them.
     pub(super) fn remove(&mut self, moved: &[Item]) {
         let moved: HashSet<&Path> = moved.iter().map(Item::path).collect();
@@ -205,7 +234,7 @@ impl Disk {
             let usage = &mut report.usage;
             let had_items = !report.items.is_empty();
             report.items.retain(|item| {
-                let stays = !moved.contains(item.path());
+                let stays = !moved.contains(item.path()) && !is_in_folder(item.path(), &moved);
                 if !stays {
                     usage.size = usage.size.saturating_sub(item.usage().size);
                     usage.freed = usage.freed.saturating_sub(item.usage().freed);
@@ -230,10 +259,12 @@ impl Disk {
         self.reports.iter().flat_map(|report| &report.items)
     }
 
-    /// Returns each file once. A downloaded installer can also be a large file.
-    fn unique_items(&self) -> impl Iterator<Item = &Item> {
+    /// Returns each removable file once. A downloaded installer can also be a large
+    /// file.
+    fn removable_items(&self) -> impl Iterator<Item = &Item> {
         let mut paths = HashSet::new();
-        self.items().filter(move |item| paths.insert(item.path()))
+        self.items()
+            .filter(move |item| item.can_trash() && paths.insert(item.path()))
     }
 
     pub fn is_selected(&self, item: &Item) -> bool {
@@ -264,14 +295,14 @@ impl Disk {
     }
 
     pub fn selection(&self) -> Vec<Item> {
-        self.unique_items()
+        self.removable_items()
             .filter(|item| self.is_selected(item))
             .cloned()
             .collect()
     }
 
     pub fn selected_total(&self) -> Total {
-        Total::of(self.unique_items().filter(|item| self.is_selected(item)))
+        Total::of(self.removable_items().filter(|item| self.is_selected(item)))
     }
 }
 
@@ -371,6 +402,58 @@ mod tests {
         assert_eq!(disk.total(), 50);
         assert!(disk.selection().is_empty());
         assert!(disk.reports.iter().all(|report| report.items.len() == 1));
+    }
+
+    #[test]
+    fn a_file_in_an_item_of_another_location_counts_once() {
+        let mut disk = Disk::default();
+        let usage = Usage {
+            size: 40,
+            ..Usage::default()
+        };
+        let mut apps = report("app-files", &[40, 10]);
+        let location = apps.location;
+        apps.items[0] = Item::invented(location, "/npm/0/files/large".into(), usage);
+        disk.add(apps);
+        disk.add(report("npm", &[60]));
+        assert_eq!(disk.total(), 70);
+        let cache = disk.reports[1].items.clone();
+        disk.select(&cache, true);
+        disk.remove(&cache);
+        assert_eq!(disk.total(), 10);
+        assert_eq!(disk.reports[0].items.len(), 1);
+    }
+
+    #[test]
+    fn only_the_item_for_the_trash_is_in_the_selection() {
+        let mut disk = Disk::default();
+        for id in ["app-files", "logs"] {
+            let mut report = report(id, &[10]);
+            let usage = report.items[0].usage();
+            report.items[0] = Item::invented(report.location, "/Library/file".into(), usage);
+            disk.add(report);
+        }
+        let logs = disk.reports[1].items.clone();
+        disk.select(&logs, true);
+        let selection = disk.selection();
+        assert_eq!(selection.len(), 1);
+        assert_eq!(selection[0].location().id, "logs");
+    }
+
+    #[test]
+    fn a_search_replaces_the_files_of_the_earlier_search() {
+        let mut disk = Disk::default();
+        let search = |apps, is_complete| FileSearch {
+            personal: report("large-files", &[10]),
+            apps,
+            is_complete,
+        };
+        disk.add_files(search(Some(report("app-files", &[20])), false));
+        assert_eq!(disk.total(), 30);
+        assert!(disk.is_search_short());
+        disk.add_files(search(None, true));
+        assert_eq!(disk.total(), 10);
+        assert!(disk.report("app-files").is_none() && !disk.is_search_short());
     }
 
     #[test]

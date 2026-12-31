@@ -8,12 +8,14 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonGroup},
+        checkbox::Checkbox,
         h_flex, v_flex,
     },
     div,
     prelude::FluentBuilder as _,
 };
 use pumice_core::{CARGO_TARGETS, LARGE_FILES, Level, Location, format_size};
+use pumice_macos::FileQuery;
 
 use super::DiskPage;
 use crate::{
@@ -67,9 +69,12 @@ impl DiskPage {
                 self.search_cargo_folders(cx);
             }
             Target::LargeFiles => {
-                let min_size = self.min_size;
+                let query = FileQuery {
+                    min_size: self.min_size,
+                    includes_apps: self.includes_apps,
+                };
                 self.model.update(cx, |model, cx| {
-                    model.find_large_files(folders, min_size, cx);
+                    model.find_large_files(folders, query, cx);
                 });
             }
         }
@@ -107,6 +112,14 @@ impl DiskPage {
         let reason = self.model.read(cx).disk().search_failure(location)?;
         let color = level_color(Level::Problem, cx);
         Some(banner(IconName::CircleAlert, color, reason.clone(), cx))
+    }
+
+    /// Shows that the last search for large files ended at a limit.
+    fn render_short_search(&self, cx: &Context<Self>) -> Option<Div> {
+        let text = "The search ended at its limit, so files are missing in the list. Select a folder to search a smaller part.";
+        let color = level_color(Level::Attention, cx);
+        let is_short = self.model.read(cx).disk().is_search_short();
+        is_short.then(|| banner(IconName::CircleAlert, color, text, cx))
     }
 
     fn render_cargo_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -194,7 +207,8 @@ impl DiskPage {
         row(
             "Large files",
             "Your own files from this size. macOS can ask for permissions during the search.",
-            self.render_failure(&LARGE_FILES, cx),
+            self.render_failure(&LARGE_FILES, cx)
+                .or_else(|| self.render_short_search(cx)),
             h_flex()
                 .flex_wrap()
                 .gap_2()
@@ -225,6 +239,27 @@ impl DiskPage {
                 ),
             cx,
         )
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    Checkbox::new("include-app-files")
+                        .label("Include the Library folder and hidden folders")
+                        .checked(self.includes_apps)
+                        .disabled(!can_start)
+                        .on_change(cx.listener(|this, is_on: &bool, _, cx| {
+                            this.includes_apps = *is_on;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    caption(
+                        "Pumice only shows these files and their apps. The files cannot move to the Trash.",
+                        cx,
+                    )
+                    .pl_6(),
+                ),
+        )
     }
 }
 
@@ -233,12 +268,12 @@ fn short_size(size: u64) -> String {
     format_size(size).replace(".0 ", " ")
 }
 
-/// Shows a search with its explanation and its failure above its buttons. The
-/// failure stays visible there if the row is at the end of the window.
+/// Shows a search with its explanation and its message above its buttons. The
+/// message stays visible there if the row is at the end of the window.
 fn row(
     title: &'static str,
     explanation: &'static str,
-    failure: Option<Div>,
+    message: Option<Div>,
     buttons: impl IntoElement,
     cx: &Context<DiskPage>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -254,6 +289,6 @@ fn row(
                 .child(div().text_size(BODY).font_medium().child(title))
                 .child(caption(explanation, cx)),
         )
-        .children(failure)
+        .children(message)
         .child(buttons)
 }

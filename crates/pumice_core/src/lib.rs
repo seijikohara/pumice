@@ -45,8 +45,8 @@ pub use history::{
     Action, AgentStatus, Entry, History, Outcome, Overview, Place, Record, TrashedItem,
 };
 pub use location::{
-    Access, CARGO_TARGETS, DAMAGED_PREFERENCES, Group, LARGE_FILES, LOCATIONS, Location, Parts,
-    Recovery, Removal, location,
+    APP_FILES, Access, CARGO_TARGETS, DAMAGED_PREFERENCES, Group, LARGE_FILES, LOCATIONS, Location,
+    Parts, Recovery, Removal, location,
 };
 pub use setting::{Area, Choice, Constant, Host, Kind, Reload, SETTINGS, Setting, SettingId};
 pub use size::format_size;

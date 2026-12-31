@@ -154,7 +154,8 @@ The values come from a release build on December 31, 2026. These conditions appl
 - **Interrupted operations:** If you quit Pumice during a task, the history cannot show its result. Pumice waits for the end first, unless you quit a second time.
 - **Administrator tasks:** Five tasks need the password of an administrator. After you enter it, Pumice cannot stop the task.
 - **Startup items:** Pumice starts and stops only the launch agents in your own `LaunchAgents` folder. Use the System Settings for all other items.
-- **Large files:** The search leaves out your Library folder, hidden folders, and the folders that belong to apps and tools.
+- **Large files of apps:** Pumice only shows the large files in your Library folder and in hidden folders. To remove their data, use the app that owns them.
+- **Long searches:** A search for large files ends after 5 minutes. Each list contains at most the 10,000 largest files.
 - **iCloud:** If iCloud synchronizes a file, a move to the Trash also removes it from your other devices. Pumice says so before the move.
 - **Permissions:** Without Full Disk Access, Pumice cannot read some folders, the last backup, and the login items. The user guide explains [the effects](docs/guide.md#give-full-disk-access).
 - **Security settings:** Pumice does not read or change System Integrity Protection and Gatekeeper.

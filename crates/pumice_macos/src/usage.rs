@@ -11,7 +11,7 @@ use pumice_core::{Control, Error};
 
 use crate::{
     folder::{EntryKind, FolderEntry, FolderReader, never_download, open_folder, private_size},
-    parallel,
+    parallel::{self, Deadline},
 };
 
 /// The disk space of a file or a folder.
@@ -190,8 +190,13 @@ impl<T: Default> Default for Reader<T> {
 
 /// Measures folders. The result has the same order.
 ///
-/// The scan follows no symbolic link, and it stays on the disk of each folder.
-pub(crate) fn measure(folders: Vec<PathBuf>, control: &Control) -> Result<Vec<Tally>, Error> {
+/// The scan follows no symbolic link, and it stays on the disk of each folder. After
+/// the deadline, the other folders count as unreadable.
+pub(crate) fn measure(
+    folders: Vec<PathBuf>,
+    control: &Control,
+    deadline: &Deadline,
+) -> Result<Vec<Tally>, Error> {
     let mut tallies = vec![Tally::default(); folders.len()];
     let jobs = folders.into_iter().enumerate().collect();
     let states = parallel::run(
@@ -199,6 +204,10 @@ pub(crate) fn measure(folders: Vec<PathBuf>, control: &Control) -> Result<Vec<Ta
         control,
         |(index, path): (usize, PathBuf), state: &mut Reader<HashMap<usize, Tally>>, more| {
             let tally = state.result.entry(index).or_default();
+            if deadline.is_over() {
+                tally.add_unreadable();
+                return;
+            }
             let folder = open_folder(&path);
             let entries = folder.and_then(|folder| Ok((state.folders.read(&folder)?, folder)));
             let (entries, folder) = match entries {
@@ -240,7 +249,8 @@ mod tests {
     use super::*;
 
     fn usage(folder: &Path) -> Usage {
-        measure(vec![folder.to_owned()], &Control::default())
+        let folders = vec![folder.to_owned()];
+        measure(folders, &Control::default(), &Deadline::default())
             .unwrap()
             .remove(0)
             .usage()
@@ -360,7 +370,7 @@ mod tests {
         let control = Control::default();
         control.cancel();
         assert!(matches!(
-            measure(vec!["/usr/share".into()], &control),
+            measure(vec!["/usr/share".into()], &control, &Deadline::default()),
             Err(Error::Canceled)
         ));
     }

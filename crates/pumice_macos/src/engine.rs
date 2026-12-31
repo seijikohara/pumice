@@ -9,6 +9,7 @@ use std::{
         Once, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use pumice_core::{
@@ -21,10 +22,19 @@ use crate::{
     command::{Invocation, terminal_search_path},
     health::{self, Machine},
     preferences::{self, DamagedPreferences},
-    scan::{self, Item, LocationReport},
+    scan::{self, FileQuery, FileSearch, Item, Limits, LocationReport},
     settings::{self, SettingState},
     startup::{self, Agent, LAUNCHCTL, StartupReport},
     trash,
+};
+
+/// The README shows less than 15 seconds for 900,000 files, so the time is sufficient
+/// for a large disk. A search of 250,000 files and 150,000 packages with both numbers
+/// at their limits needed 310 MB of memory.
+const SEARCH_LIMITS: Limits = Limits {
+    time: Duration::from_secs(5 * 60),
+    files: 10_000,
+    packages: 50_000,
 };
 
 /// The result of a move to the Trash.
@@ -438,9 +448,11 @@ impl Engine {
         scan::find_cargo_targets(&self.home, folders, control)
     }
 
-    /// Searches the home folder for files with at least this size in bytes. The
-    /// search leaves out the Library folder, hidden folders, caches, and the
-    /// libraries of Photos and Music.
+    /// Searches the home folder for large files. The search leaves out the Library
+    /// folder, hidden folders, caches, and the libraries of Photos and Music.
+    ///
+    /// [`FileQuery::includes_apps`] adds the Library folder and hidden folders. Pumice
+    /// only shows their files, because each of them belongs to an app or a tool.
     ///
     /// macOS asks the user for the access to the folders Desktop, Documents, and
     /// Downloads.
@@ -450,14 +462,14 @@ impl Engine {
     /// Returns [`Error::Canceled`] after a cancellation.
     pub fn find_large_files(
         &self,
-        min_size: u64,
+        query: FileQuery,
         control: &Control,
-    ) -> Result<LocationReport, Error> {
-        self.find_large_files_in(std::slice::from_ref(&self.home), min_size, control)
+    ) -> Result<FileSearch, Error> {
+        self.find_large_files_in(std::slice::from_ref(&self.home), query, control)
     }
 
-    /// Searches folders for files with at least this size in bytes. The search
-    /// leaves out the same items as [`Self::find_large_files`].
+    /// Searches folders for large files. The search leaves out the same items as
+    /// [`Self::find_large_files`].
     ///
     /// # Errors
     ///
@@ -467,10 +479,10 @@ impl Engine {
     pub fn find_large_files_in(
         &self,
         folders: &[PathBuf],
-        min_size: u64,
+        query: FileQuery,
         control: &Control,
-    ) -> Result<LocationReport, Error> {
-        scan::find_large_files(&self.home, folders, min_size, control)
+    ) -> Result<FileSearch, Error> {
+        scan::find_large_files(&self.home, folders, query, SEARCH_LIMITS, control)
     }
 
     /// Moves items to the Trash, and records them as one entry. The disk space becomes
@@ -1174,9 +1186,13 @@ mod tests {
             fs::create_dir(engine.home.join(name)).unwrap();
             fs::write(engine.home.join(name).join("file"), [1; 100_000]).unwrap();
         }
+        let query = FileQuery {
+            min_size: 50_000,
+            includes_apps: false,
+        };
         let find =
-            |folder: PathBuf| engine.find_large_files_in(&[folder], 50_000, &Control::default());
-        let report = find(engine.home.join("Movies")).unwrap();
+            |folder: PathBuf| engine.find_large_files_in(&[folder], query, &Control::default());
+        let report = find(engine.home.join("Movies")).unwrap().personal;
         assert_eq!(report.items.len(), 1);
         assert_eq!(report.items[0].path(), engine.home.join("Movies/file"));
         assert!(matches!(

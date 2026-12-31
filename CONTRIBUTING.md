@@ -53,7 +53,7 @@ These modules contain the most important decisions:
 | `pumice_macos/src/engine.rs` | Contains `Engine`, the entry point for the app |
 | `pumice_macos/src/command.rs` | Runs the commands, also with the rights of an administrator |
 | `pumice_macos/src/scan.rs` | Finds the items that use disk space |
-| `pumice_macos/src/boundary.rs` | Keeps the search for large files away from the data of apps and tools |
+| `pumice_macos/src/boundary.rs` | Separates the files of the user from the data of apps and tools, and names the owner of the data |
 | `pumice_macos/src/trash.rs` | Moves items to the Trash and back |
 | `pumice_macos/src/startup.rs` | Lists the startup items, and stops the ones of the user |
 | `pumice_macos/src/quit.rs` | Delays the end of the app until the running operation ends |

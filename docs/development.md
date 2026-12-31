@@ -85,7 +85,7 @@ macOS shows these texts when it asks for the access to a protected folder:
 
 | Key | Reason |
 | --- | --- |
-| `NSAppDataUsageDescription` | Pumice measures the disk image of Docker Desktop, which is in the data of another app. |
+| `NSAppDataUsageDescription` | Pumice measures the disk image of Docker Desktop, which is in the data of another app. A search can also read the sizes of other files of apps. |
 | `NSDesktopFolderUsageDescription` | A search in the Desktop folder reads its files. |
 | `NSDocumentsFolderUsageDescription` | A search in the Documents folder reads its files. |
 | `NSDownloadsFolderUsageDescription` | Pumice looks for installers in the Downloads folder. A search can also read its files. |
