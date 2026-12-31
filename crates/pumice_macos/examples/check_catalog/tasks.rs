@@ -1,13 +1,15 @@
 //! Performs the maintenance tasks, and reads their effects.
 
-use std::{fs, os::unix::fs::MetadataExt as _, path::Path};
+use std::{fs, os::unix::fs::MetadataExt as _, path::Path, time::Duration};
 
 use pumice_core::{Afterwards, TASKS, Task, TaskId};
 use pumice_macos::Engine;
 
 use crate::{
     Effect, Finding, TemporaryMac,
-    process::{control, processes, run, run_as_administrator, wait_for_start, wait_until},
+    process::{
+        control, processes, run, run_as_administrator, run_within, wait_for_start, wait_until,
+    },
 };
 
 /// The printer of the test job. It accepts jobs, but it never prints them.
@@ -41,6 +43,9 @@ const KILLALL: &str = "/usr/bin/killall";
 const APP_SERVICE: &str = "lsd";
 /// The end of the name of the Launch Services database.
 const APP_DATABASE: &str = ".csstore";
+/// The time in which macOS finds all apps again. The Mac of GitHub needed 102 seconds in
+/// one run, and more than 120 seconds in another one.
+const APP_SEARCH_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The tasks that can stay without a proof on the Mac of GitHub, and the reasons.
 /// Every other task without a proof is a failure.
@@ -197,7 +202,7 @@ fn launch_services(id: TaskId) -> Reading {
         let user = run("/usr/bin/id", &["-un"]);
         let after = user
             .and_then(|user| run(KILLALL, &["-u", user.trim(), APP_SERVICE]))
-            .and_then(|_| run(tool, &["-seed"]))
+            .and_then(|_| run_within(APP_SEARCH_TIMEOUT, tool, &["-seed"]))
             .and_then(|_| wait_until(database_files, |files| !files.is_empty()));
         let apps = run(tool, &["-dump"]).map(|content| registered_apps(&content));
         database_effect(before, after, apps)

@@ -20,6 +20,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Runs a command, and returns both of its outputs.
 pub fn run(program: &str, arguments: &[&str]) -> Result<String, String> {
+    run_within(COMMAND_TIMEOUT, program, arguments)
+}
+
+/// Runs a command that can need another time than [`COMMAND_TIMEOUT`].
+pub fn run_within(limit: Duration, program: &str, arguments: &[&str]) -> Result<String, String> {
     let shown = display_command(program, arguments);
     let child = Command::new(program)
         .args(arguments)
@@ -31,10 +36,10 @@ pub fn run(program: &str, arguments: &[&str]) -> Result<String, String> {
     let id = child.id().to_string();
     let (sender, output) = mpsc::channel();
     thread::spawn(move || sender.send(child.wait_with_output()));
-    let output = match output.recv_timeout(COMMAND_TIMEOUT) {
+    let output = match output.recv_timeout(limit) {
         Ok(output) => output.map_err(|error| format!("`{shown}` has no output. {error}"))?,
         Err(_) => {
-            let seconds = COMMAND_TIMEOUT.as_secs();
+            let seconds = limit.as_secs();
             // The command of an administrator refuses the signal. The job ends it.
             let ended = Command::new("/bin/kill").args(["-KILL", &id]).status();
             return Err(format!(
