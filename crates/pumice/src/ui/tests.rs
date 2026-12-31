@@ -111,15 +111,20 @@ impl<'a> TestApp<'a> {
             .unwrap()
     }
 
-    /// Returns what VoiceOver reads for the elements with a role. The text of an
-    /// alert is in its child.
-    fn accessible_texts(&mut self, role: &str) -> Vec<String> {
+    /// Returns the tree that VoiceOver reads.
+    fn accessibility_tree(&mut self) -> serde_json::Value {
         VisualTestContext::from_window(self.window, self.cx).simulate_accessibility_activation();
         let tree = self.cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
             window.debug_a11y_tree_json().unwrap()
         });
-        let tree: serde_json::Value = serde_json::from_str(&tree.unwrap()).unwrap();
+        serde_json::from_str(&tree.unwrap()).unwrap()
+    }
+
+    /// Returns what VoiceOver reads for the elements with a role. The text of an
+    /// alert is in its child.
+    fn accessible_texts(&mut self, role: &str) -> Vec<String> {
+        let tree = self.accessibility_tree();
         let nodes = tree["nodes"].as_object().unwrap();
         let text = |node: &serde_json::Value| {
             let aria = &node["aria"];
@@ -134,6 +139,25 @@ impl<'a> TestApp<'a> {
                 text(node).or_else(|| child.and_then(text))
             })
             .collect()
+    }
+
+    /// Returns the role of the element with the focus, as VoiceOver reads it.
+    fn focused_role(&mut self) -> Option<String> {
+        let tree = self.accessibility_tree();
+        let focus = tree["gpui_focus"].as_str()?;
+        let role = tree["nodes"][focus]["aria"]["role"].as_str();
+        role.map(ToOwned::to_owned)
+    }
+
+    /// Presses the Tab key until an element with a role has the focus.
+    fn focus_next(&mut self, role: &str) {
+        for _ in 0..200 {
+            self.press("tab");
+            if self.focused_role().as_deref() == Some(role) {
+                return;
+            }
+        }
+        panic!("the Tab key reaches no {role}");
     }
 
     fn show(&mut self, destination: Destination) {
@@ -583,6 +607,21 @@ fn the_search_hides_the_other_settings(cx: &mut TestAppContext) {
     assert!(!app.has("value-AppleShowAllFiles"));
     app.show(Destination::Setting(SettingId::ShowHiddenFiles));
     assert!(app.has("value-AppleShowAllFiles"));
+}
+
+#[gpui_kit::test]
+fn the_keys_open_a_source(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Setting(SettingId::DockDelay));
+    assert_eq!(app.accessible_texts("Link"), ["macOS defaults list"]);
+    app.focus_next("Link");
+    assert_eq!(app.cx.opened_url(), None);
+    app.press("enter");
+    let source = pumice_core::SETTINGS
+        .iter()
+        .find(|setting| setting.id == SettingId::DockDelay)
+        .and_then(|setting| setting.sources.iter().find_map(|source| source.url));
+    assert_eq!(app.cx.opened_url().as_deref(), source);
 }
 
 /// Returns the state of a startup item.

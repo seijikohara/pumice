@@ -196,6 +196,11 @@ const OTHER: &[(&str, Act)] = &[
     ("other-settings-details", |scene| {
         scene.show(Destination::Setting(SettingId::DockDelay))
     }),
+    ("other-settings-source", |scene| {
+        scene.show(Destination::Setting(SettingId::ScreenshotFormat))?;
+        scene.press("cmd-f d o c k space d e l a y tab tab space")?;
+        scene.press("tab tab tab tab tab tab tab")
+    }),
     ("other-settings-end", |scene| {
         scene.show(Destination::Setting(SettingId::SaveToICloud))
     }),

@@ -4,6 +4,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window,
+    base::Link,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::{Alert, AlertVariant},
@@ -11,14 +12,13 @@ use gpui_kit::{
         description_list::DescriptionList,
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
-        link::Link,
         notification::{Notification, NotificationType},
         scroll::Scrollbar,
         spinner::Spinner,
         tag::{Tag, TagVariant},
         v_flex,
     },
-    div, relative,
+    div, relative, transparent_black,
 };
 
 use pumice_core::{Level, Source};
@@ -195,20 +195,40 @@ pub fn properties(
     })
 }
 
+/// Returns a link that opens in the browser.
+///
+/// The `Link` of the components has no role and takes no focus. The `Link` of the
+/// base layer has the role and the keys, but no colors.
+fn link(url: &'static str, title: &'static str, cx: &App) -> Link {
+    let theme = cx.theme();
+    let (color, focus) = (theme.link, theme.ring);
+    Link::new(url)
+        .href(url)
+        .open_with(|url, _, _, cx| cx.open_url(url))
+        .accessibility_label(title)
+        .max_w_full()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(transparent_black())
+        .text_color(color)
+        .text_decoration_1()
+        .text_decoration_color(color.opacity(0.5))
+        .cursor_pointer()
+        .hover(move |this| this.text_decoration_1().text_decoration_color(color))
+        .focus_visible(move |this| this.border_color(focus))
+        .child(title)
+}
+
 /// Shows the documents that prove a statement of Pumice.
 pub fn sources(sources: &'static [Source], cx: &App) -> impl IntoElement {
     let links = v_flex()
         .gap_1()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .children(sources.iter().map(|source| {
-            match source.url {
-                Some(url) => Link::new(url)
-                    .href(url)
-                    .child(source.title)
-                    .into_any_element(),
-                None => div().child(source.title).into_any_element(),
-            }
+        .items_start()
+        .children(sources.iter().map(|source| match source.url {
+            Some(url) => link(url, source.title, cx).into_any_element(),
+            None => div().child(source.title).into_any_element(),
         }));
     let name = div().text_size(CAPTION).child("Sources");
     fact_list().item(name.into_any_element(), links.into_any_element(), 1)
