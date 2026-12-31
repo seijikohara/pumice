@@ -1,35 +1,38 @@
 <div align="center">
 
-<img src="docs/images/icon.png" alt="" width="112">
+<img src="docs/images/icon.png" alt="Icon of Pumice" width="112">
 
 # Pumice
 
-**Fix a symptom of your Mac, and know what each step changes before you run it**
+**Pumice fixes a symptom of your Mac, and shows what each step changes before you run the step**
 
 [![CI](https://github.com/seijikohara/pumice/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/seijikohara/pumice/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/seijikohara/pumice?label=release)](https://github.com/seijikohara/pumice/releases/latest)
 [![macOS 26 or later](https://img.shields.io/badge/macOS-26_or_later-blue)](#install)
 [![License](https://img.shields.io/github/license/seijikohara/pumice)](LICENSE)
 
-[Install](#install) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
-
-</div>
+[Install](#install) | [First steps](#first-steps) | [Performance](#performance) | [Limits](#limits) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/symptoms-dark.png">
   <img src="docs/images/symptoms-light.png" alt="A list of symptoms, and the steps for the symptom “Spotlight does not find a file”. The first step shows its changes, its losses, the way back, the time, and the command.">
 </picture>
 
-Pumice is a maintenance app for Macs with Apple silicon.
-It is a native app, written in Rust. [GPUI](https://gpui.rs) draws the window on the GPU.
-The name comes from the stone that people use to smooth and clean a surface.
+</div>
 
-- **Start with the symptom:** Select a problem, such as "Spotlight does not find a file". Pumice shows only the steps that can help, and starts with the one that changes the least.
-- **Know each step first:** Before you run a task, Pumice shows its command, its changes, your losses, the way back, and the time.
-- **Go back:** Pumice returns moved files, hidden settings, and startup agents to their earlier state. The history lists each operation.
-- **Developer caches:** Pumice measures the data of Xcode, Cargo, npm, Gradle, Homebrew, and other tools. It explains what happens after you remove each folder.
+Pumice is a maintenance app for Macs with Apple silicon.
+
+- **Symptoms:** Select one of 15 problems, such as "Spotlight does not find a file". Pumice shows the steps for the problem, and starts with the step that changes the least.
+- **Explanations before each step:** Before you run a task, Pumice shows the command, the changes, your losses, the way back, and the time.
+- **Undo:** Pumice returns moved files, hidden settings, and startup agents to their earlier state. The history lists each operation.
+- **Developer caches:** Pumice measures the data of Xcode, Cargo, npm, Gradle, Homebrew, and other tools. An explanation for each folder describes what happens after a removal.
+- **Large files:** A search finds the large files in your home folder. An option also shows the large files of apps and tools, and names the app or the folder that owns each file.
 - **Hidden settings:** Change 25 settings of macOS beyond the values that the System Settings offer.
-- **Startup items and health:** See each program that starts by itself, who signed it, and whether it is broken. Check the disk, the battery, the backup, and the memory.
+- **Startup items:** See each program that starts by itself, the developer who signed the program, and whether the item is broken.
+- **Health:** Check the disk, the battery, the backup, the disk encryption, the updates, and the memory.
+- **No network access:** Pumice contains no account, no telemetry, and no search for updates.
+
+The name comes from the stone that people use to smooth and clean a surface.
 
 ## Install
 
@@ -112,66 +115,83 @@ gh attestation verify Pumice-arm64.zip --repo seijikohara/pumice
 
 | Goal | Action |
 | --- | --- |
-| See what needs your attention | Press <kbd>⌘1</kbd>, and read the first checks |
-| Solve a problem | Press <kbd>⌘2</kbd>, select the symptom, and follow the steps |
-| Find what uses the disk space | Press <kbd>⌘3</kbd>, and click **Measure** |
-| Remove a cache | Select it in the list, and click **Move … to the Trash…** |
-| Change a hidden setting | Press <kbd>⌘4</kbd>, and change its value |
-| Stop an agent that starts at login | Press <kbd>⌘5</kbd>, and turn its switch off |
-| Undo a change | Press <kbd>⌘6</kbd>, and click **Undo** next to it |
-| Find a command, a symptom, or a setting | Press <kbd>⌘K</kbd> |
-
-The [user guide](docs/guide.md) explains all pages, all tasks, and all keyboard shortcuts.
+| See what needs your attention | Press <kbd>⌘1</kbd>, and read the first checks. |
+| Solve a problem | Press <kbd>⌘2</kbd>, select the symptom, and follow the steps. |
+| Find what uses the disk space | Press <kbd>⌘3</kbd>, and click **Measure**. |
+| Remove a cache | Select the cache in the list, and click **Move … to the Trash…**. |
+| Change a hidden setting | Press <kbd>⌘4</kbd>, and change the value. |
+| Stop an agent that starts at login | Press <kbd>⌘5</kbd>, and turn the switch of the agent off. |
+| Undo a change | Press <kbd>⌘6</kbd>, and click **Undo** next to the change. |
+| Find a command, a symptom, or a setting | Press <kbd>⌘K</kbd>. |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/disk-space-dark.png">
   <img src="docs/images/disk-space-light.png" alt="The page Disk space with a layer for each folder, and the list of the developer caches with their sizes">
 </picture>
 
+The [user guide](docs/guide.md) explains all pages, all tasks, and all keyboard shortcuts.
+
 ## Privacy
 
-Pumice contains no account, no telemetry, and no search for updates. It opens no network connection itself.
+Pumice opens no network connection itself.
 
-- A link opens your browser. The links lead to the sources of the explanations and to this repository.
-- A cleaning command, such as `pnpm store prune`, belongs to another tool. The settings of that tool decide whether it uses the network.
-- The history stays on your Mac, in `~/Library/Application Support/Pumice/history.json`. It contains commands, paths, output, and earlier values.
+- **Links:** A link opens your browser. The links lead to the sources of the explanations and to the repository of Pumice.
+- **Commands of other tools:** A cleaning command, such as `pnpm store prune`, belongs to another tool. The settings of the tool decide whether the command uses the network.
+- **History:** The history stays on your Mac, in `~/Library/Application Support/Pumice/history.json`. The file contains commands, paths, output, and earlier values.
 
 The user guide lists [everything that Pumice stores](docs/guide.md#what-pumice-stores).
 
 ## Performance
 
-| Measurement | Value |
-| --- | --- |
-| Memory with an open window | 28 MB |
-| CPU time in 10 minutes without use | 0.05 seconds |
-| Size of the app | 22 MB |
-| Time to measure 908,709 files | 8.4 to 14.7 seconds |
-| Highest memory during that measurement | About 137 MB |
+| State | Measurement | Value |
+| --- | --- | --- |
+| Open window | Memory | 28 MB |
+| Open window without use | CPU time in 10 min | 0.05 s |
+| Measurement of 908,709 files | Time | 8.4 to 14.7 s |
+| Measurement of 908,709 files | Highest memory | About 137 MB |
+| On the disk | Size of the app | 22 MB |
 
-The values come from a release build on December 31, 2026. These conditions apply:
+<details>
+<summary>Conditions of the measurement</summary>
 
-- **Mac:** Apple M2 Pro with 32 GB of memory and macOS 26.7.5.
-- **Memory:** The physical footprint that the command `footprint` reports. The page **Health** was open, and the display slept.
-- **Files:** All folders of the page **Disk space**, except for the protected ones. Other programs ran at the same time.
-- **Program:** The last two values come from the example `measure`, which uses the same code without a window.
+- **Build:** A release build on December 31, 2026
+- **Mac:** Apple M2 Pro with 32 GB of memory and macOS 26.7.5
+- **Memory:** The physical footprint that the command `footprint` reports
+- **Open window:** The page **Health** was open, and the display slept.
+- **Files:** All folders of the page **Disk space**, except for the protected folders. Other programs ran at the same time.
+- **Program for the measurement of the files:** The example `measure`, which uses the same code as the app without a window
+
+</details>
 
 ## Limits
 
-- **Free space:** The free space grows only after you empty the Trash.
-- **Shared files:** Files on APFS can share their data. The free space can then grow less than the size suggests. Pumice shows a warning if the difference is large.
-- **No undo for tasks:** You cannot undo a task or a cleaning command. Pumice says so before you run it.
-- **Interrupted tasks:** If Pumice ends during a task, or cannot write its result, the history shows **Unknown**. The entry explains how to check the effect.
-- **Administrator tasks:** Five tasks need the password of an administrator. After you enter it, Pumice cannot stop the task.
-- **Startup items:** Pumice starts and stops only the launch agents in your own `LaunchAgents` folder. Use the System Settings for all other items.
-- **Large files of apps:** Pumice only shows the large files in your Library folder and in hidden folders. To remove their data, use the app that owns them.
-- **Long searches:** A search for large files ends after 5 minutes. Each list contains at most the 10,000 largest files.
-- **iCloud:** If iCloud synchronizes a file, a move to the Trash also removes it from your other devices. Pumice says so before the move.
+### Disk space
+
+- **Free space:** The free space grows only after you empty the Trash, because the Trash keeps the moved items.
+- **Shared files:** Files on APFS can share their data. The free space can then grow less than the size of the files, and Pumice shows a warning if the difference is large.
+- **Files of apps and tools:** Pumice only shows the large files in your Library folder and in hidden folders such as `.git`. The files cannot move to the Trash, because a missing file can damage the app that owns the file.
+- **Long searches:** A search for large files ends after 5 minutes. Each of the two lists, your files and the files of apps and tools, contains at most the 10,000 largest files.
+- **Closed folders:** A search leaves out the folders that Pumice cannot read, and shows their number.
+- **iCloud:** If iCloud synchronizes a file, a move to the Trash also removes the file from your other devices. Pumice shows a warning before the move.
+
+### Tasks and settings
+
+- **No undo for tasks:** You cannot undo a task or a cleaning command, because both act immediately and do not use the Trash. Pumice shows the consequences before you run the task or the command.
+- **Tasks without a result:** If Pumice ends during a task or cannot write the result, the history shows **Unknown**. The entry explains how to check the effect.
+- **Administrator tasks:** Five tasks need the password of an administrator. After you enter the password, Pumice cannot stop the task, because macOS does not let Pumice stop a command of the administrator.
+- **Visible effects:** A workflow of the project runs all tasks and changes all hidden settings on a temporary Mac of GitHub. The workflow cannot see the screen, so the workflow does not confirm a visible effect.
+
+### macOS
+
+- **Startup items:** Pumice starts and stops only the launch agents in your own `LaunchAgents` folder. For all other items, use the System Settings.
 - **Permissions:** Without Full Disk Access, Pumice cannot read some folders, the last backup, and the login items. The user guide explains [the effects](docs/guide.md#give-full-disk-access).
-- **Security settings:** Pumice does not read or change System Integrity Protection and Gatekeeper.
-- **Visible effects:** The project checks the commands of all tasks and the values of all hidden settings on a temporary Mac. The check cannot see the screen, so it does not confirm a visible effect.
-- **No scheduled cleaning:** Pumice does not clean on a schedule and does not recommend it. macOS creates a removed cache again, and performs its own maintenance.
-- **Not included:** Pumice does not search for malware, uninstall apps, or release memory.
-- **Languages:** The app is available only in English.
+- **Security settings:** Pumice does not read or change System Integrity Protection and Gatekeeper, because both protect your Mac.
+
+### Scope
+
+- **No scheduled cleaning:** Pumice does not clean on a schedule. macOS creates a removed cache again, and performs its own maintenance.
+- **Other functions:** Pumice does not search for malware, uninstall apps, or release memory.
+- **Language:** The app is available only in English.
 
 [Maintenance catalogs](docs/maintenance.md) lists the procedures that Pumice leaves out, with the reasons.
 
@@ -181,7 +201,7 @@ The values come from a release build on December 31, 2026. These conditions appl
 | --- | --- |
 | [OnyX](https://www.titanium-software.fr/en/onyx.html) | One app for the maintenance tasks and the hidden settings of macOS |
 
-Pumice is an independent project. It contains no code from this product.
+Pumice is an independent project and contains no code from the listed product.
 
 ## License
 
