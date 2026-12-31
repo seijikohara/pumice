@@ -112,14 +112,30 @@ fn is_same(present: Option<&Value>, value: Option<&Value>) -> bool {
 /// Waits until the file of the domain has the value. The settings service answers from
 /// its memory, and writes the file some seconds later.
 fn expect_on_disk(setting: &Setting, value: Option<&Value>) -> Result<(), String> {
-    let present = wait_until(
-        || stored(setting),
-        |present| is_same(present.as_ref(), value),
-    )?;
+    expect_later("The file", || stored(setting), value)
+}
+
+/// Waits until a new settings service has the value. The service can answer without a
+/// value while it starts.
+fn expect_after_restart(
+    engine: &Engine,
+    setting: &Setting,
+    value: Option<&Value>,
+) -> Result<(), String> {
+    expect_later("The new settings service", || read(engine, setting), value)
+}
+
+/// Reads a value until it is the expected one, or until the time ends.
+fn expect_later(
+    source: &str,
+    read: impl Fn() -> Result<Option<Value>, String>,
+    value: Option<&Value>,
+) -> Result<(), String> {
+    let present = wait_until(read, |present| is_same(present.as_ref(), value))?;
     if is_same(present.as_ref(), value) {
         Ok(())
     } else {
-        Err(format!("The file has {present:?} instead of {value:?}"))
+        Err(format!("{source} has {present:?} instead of {value:?}"))
     }
 }
 
@@ -191,7 +207,7 @@ fn survival(
     if let Err(reason) = expect_on_disk(setting, value).and_then(|()| restart_service()) {
         return Effect::Missing(reason);
     }
-    match expect(engine, setting, value) {
+    match expect_after_restart(engine, setting, value) {
         Ok(()) => Effect::Confirmed(format!("The value stays. Restarted: {restarted}")),
         Err(reason) => Effect::Missing(reason),
     }
