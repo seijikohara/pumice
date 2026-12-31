@@ -7,10 +7,16 @@ on:
   pull_request:
     paths:
       - .github/workflows/catalog.yml
+      - crates/pumice_core/src/command.rs
+      - crates/pumice_core/src/control.rs
+      - crates/pumice_core/src/error.rs
+      - crates/pumice_core/src/history.rs
       - crates/pumice_core/src/setting.rs
       - crates/pumice_core/src/task.rs
+      - crates/pumice_core/src/value.rs
       - crates/pumice_macos/examples/check_catalog/**
       - crates/pumice_macos/src/command.rs
+      - crates/pumice_macos/src/engine.rs
       - crates/pumice_macos/src/settings.rs
 
 permissions:
