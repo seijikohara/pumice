@@ -9,7 +9,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, transparent_black,
 };
 
 use super::Shell;
@@ -104,6 +104,10 @@ impl Shell {
             .accessibility_label(label)
             .active(page == self.page())
             .text_size(BODY)
+            // The item clips the ring of the focus around its edge. The border
+            // shows the focus inside the edge.
+            .border_1()
+            .border_color(transparent_black())
             .when(is_working || count > 0, |this| {
                 this.suffix(move |_, cx| {
                     h_flex()

@@ -291,6 +291,10 @@ const OTHER: &[(&str, Act)] = &[
         })
     }),
     ("other-commands", |scene| scene.press("cmd-k")),
+    ("other-sidebar-focus", |scene| {
+        scene.show(Destination::Page(Page::History))?;
+        scene.press("shift-tab up")
+    }),
     ("other-app-settings", |scene| scene.press("cmd-,")),
     ("other-app-settings-history", |scene| {
         scene.press("cmd-, tab down enter")
