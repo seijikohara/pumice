@@ -28,7 +28,7 @@ use crate::{
     theme::{BODY, CAPTION, is_narrow, level_color, text_width},
     ui::{
         dialogs::Confirmation,
-        elements::{Placeholder, banner, caption, heading, reading, scroll_area},
+        elements::{banner, caption, empty, heading, reading, scroll_area},
         notices,
         system::System,
     },
@@ -396,25 +396,25 @@ impl Render for StartupPage {
             return page
                 .track_focus(&self.focus)
                 .child(match reading_of_items.failure() {
-                    Some(failure) => {
-                        Placeholder::new(IconName::Power, "Pumice cannot read the startup items")
-                            .explanation(failure.clone())
-                            .render(cx)
-                    }
-                    None => reading("Reading the startup items and their signatures…", cx),
+                    Some(failure) => empty(
+                        IconName::Power,
+                        "Pumice cannot read the startup items",
+                        failure.clone(),
+                    )
+                    .into_any_element(),
+                    None => reading("Reading the startup items and their signatures…", cx)
+                        .into_any_element(),
                 });
         };
         let details = self
             .selected(&report)
             .map(|item| self.render_details(item, cx));
         let Some(details) = details else {
-            return page.track_focus(&self.focus).child(
-                Placeholder::new(IconName::Power, "No startup items")
-                    .explanation(
-                        "No app and no tool starts by itself. The parts of macOS do not appear here.",
-                    )
-                    .render(cx),
-            );
+            return page.track_focus(&self.focus).child(empty(
+                IconName::Power,
+                "No startup items",
+                "No app and no tool starts by itself. The parts of macOS do not appear here.",
+            ));
         };
         let border = cx.theme().border;
         page.child(self.render_list(&report, window, cx)).child(

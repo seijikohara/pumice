@@ -21,7 +21,7 @@ use crate::{
     model::{Destination, Health, Model, Page},
     theme::{BODY, TITLE, level_color, text_width},
     ui::{
-        elements::{Placeholder, caption, disclosure, paragraph, reading, scroll_area},
+        elements::{caption, disclosure, empty, paragraph, reading, scroll_area},
         system::System,
     },
 };
@@ -321,12 +321,13 @@ impl Render for HealthPage {
         let reading_of_health = self.model.read(cx).health();
         let Some(health) = reading_of_health.value().cloned() else {
             return page.child(match reading_of_health.failure() {
-                Some(failure) => {
-                    Placeholder::new(IconName::Activity, "Pumice cannot read the values")
-                        .explanation(failure.clone())
-                        .render(cx)
-                }
-                None => reading("Reading the values of this Mac…", cx),
+                Some(failure) => empty(
+                    IconName::Activity,
+                    "Pumice cannot read the values",
+                    failure.clone(),
+                )
+                .into_any_element(),
+                None => reading("Reading the values of this Mac…", cx).into_any_element(),
             });
         };
         let content = h_flex()

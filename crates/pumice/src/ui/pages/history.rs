@@ -24,7 +24,7 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            Placeholder, banner, caption, code, commands, disclosure, facts, reading, scroll_area,
+            banner, caption, code, commands, disclosure, empty, facts, reading, scroll_area,
         },
     },
 };
@@ -488,12 +488,13 @@ impl Render for HistoryPage {
         let reading_of_history = self.model.read(cx).history();
         let Some(history) = reading_of_history.value().cloned() else {
             return page.child(match reading_of_history.failure() {
-                Some(failure) => {
-                    Placeholder::new(IconName::RotateCcwClock, "Pumice cannot read the history")
-                        .explanation(failure.clone())
-                        .render(cx)
-                }
-                None => reading("Reading the history…", cx),
+                Some(failure) => empty(
+                    IconName::RotateCcwClock,
+                    "Pumice cannot read the history",
+                    failure.clone(),
+                )
+                .into_any_element(),
+                None => reading("Reading the history…", cx).into_any_element(),
             });
         };
         let damage: Vec<AnyElement> = damage(&history)
@@ -521,16 +522,16 @@ impl Render for HistoryPage {
                 .children(file)
         });
         if history.entries.is_empty() {
-            let placeholder = Placeholder::new(IconName::RotateCcwClock, "No operations yet")
-                .explanation(
-                    "Pumice lists each change here, with its command, its result, and the way back.",
-                )
-                .render(cx);
+            let explanation = empty(
+                IconName::RotateCcwClock,
+                "No operations yet",
+                "Pumice lists each change here, with its command, its result, and the way back.",
+            );
             return page.child(
                 v_flex()
                     .size_full()
                     .children(notices.map(|notices| notices.p_6()))
-                    .child(div().flex_1().min_h_0().child(placeholder)),
+                    .child(div().flex_1().min_h_0().child(explanation)),
             );
         }
         let entries: Vec<AnyElement> = history

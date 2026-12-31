@@ -253,6 +253,10 @@ const OTHER: &[(&str, Act)] = &[
         scene.show(Destination::Symptom("app-settings"))?;
         scene.model(|model, cx| model.find_damaged_preferences(cx))
     }),
+    ("other-symptom-search", |scene| {
+        scene.show(Destination::Page(Page::Symptoms))?;
+        scene.press("cmd-f x y z")
+    }),
     ("other-history-empty", |scene| {
         scene.show(Destination::Page(Page::History))?;
         scene.model(|model, cx| model.clear_history(cx))

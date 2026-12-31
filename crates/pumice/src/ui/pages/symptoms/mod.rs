@@ -10,6 +10,7 @@ use gpui_kit::{
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Sizable as _, StyledExt as _,
+        empty::{Empty, EmptyHeader},
         input::{Input, InputEvent, InputState},
         v_flex,
     },
@@ -28,7 +29,9 @@ use crate::{
     theme::{BODY, TITLE, is_narrow},
     ui::{
         dialogs::Confirmation,
-        elements::{caption, facts, heading, paragraph, quiet_icon, scroll_area},
+        elements::{
+            caption, empty_description, facts, heading, paragraph, quiet_icon, scroll_area,
+        },
     },
 };
 
@@ -409,16 +412,17 @@ impl SymptomsPage {
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(-1, cx)))
             .flex_1()
             .min_h_0()
-            .child(scroll_area("symptoms-scroll", &self.list_scroll, |area| {
-                area.flex().flex_col().px_2().pb_4().children(rows)
-            }))
-            .when(is_empty, |this| {
-                this.child(
-                    caption("No symptom and no task contains these words", cx)
-                        .absolute()
-                        .top_4()
-                        .left_4(),
-                )
+            .child(if is_empty {
+                Empty::new()
+                    .header(EmptyHeader::new().description(empty_description(
+                        "No symptom and no task contains these words",
+                    )))
+                    .into_any_element()
+            } else {
+                scroll_area("symptoms-scroll", &self.list_scroll, |area| {
+                    area.flex().flex_col().px_2().pb_4().children(rows)
+                })
+                .into_any_element()
             });
         v_flex()
             .flex_none()
