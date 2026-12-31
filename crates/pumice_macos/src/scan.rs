@@ -576,16 +576,7 @@ pub(crate) fn find_large_files(
         }
     }
     let untouchable: Vec<PathBuf> = untouchable_folders(home).map(|(path, _)| path).collect();
-    // The user can select a hidden folder in another folder. Only the hidden folders
-    // below it belong to a tool.
-    let belongs_to_app = |path: &Path| {
-        includes_apps
-            && (is_app_data(home, path)
-                || roots
-                    .iter()
-                    .find_map(|root| path.strip_prefix(root).ok())
-                    .is_some_and(|relative| relative.iter().any(is_hidden)))
-    };
+    let belongs_to_app = |path: &Path| includes_apps && is_app_data(home, path);
     let deadline = Deadline::after(limits.time);
     let visit = |path: &Path, handle: &File, device, entries: &[FolderEntry], found: &mut Found| {
         // Another part of Pumice shows the caches.
@@ -637,7 +628,7 @@ pub(crate) fn find_large_files(
         found.shorten(limits, belongs_to_app);
         subfolders
     };
-    let mut found = search(roots.clone(), control, &deadline, visit)?;
+    let mut found = search(roots, control, &deadline, visit)?;
     // Two parts of a package lead to the same folder.
     found.folders.sort_by(|(a, _), (b, _)| a.cmp(b));
     found.folders.dedup();
@@ -906,16 +897,33 @@ mod tests {
     fn a_folder_of_an_app_is_searchable_with_the_option() {
         let (_folder, home) = home();
         write(&home.join("Library/Mail/V10/message"), SIZE);
+        write(&home.join("git/.worktrees/project/film.mov"), 2 * SIZE);
         write(&home.join("git/.worktrees/film.mov"), SIZE);
+        write(&home.join("git/project/.git/objects/a.pack"), SIZE);
         write(&home.join("go/pkg/mod/data"), SIZE);
         let search = search_files(&home, "Library", ALL_FILES).unwrap();
         assert!(search.personal.items.is_empty());
         let apps = search.apps.unwrap();
         assert_eq!(names(&apps, &home), ["Library/Mail/V10/message"]);
         assert_eq!(apps.items[0].owner(), Some("Mail"));
-        // The user selected the folder, so its files belong to the user as before.
-        let search = search_files(&home, "git/.worktrees", ALL_FILES).unwrap();
-        assert_eq!(names(&search.personal, &home), ["git/.worktrees/film.mov"]);
+        // The selection of a hidden folder does not make its files personal.
+        for (folder, expected) in [
+            (
+                "git/.worktrees",
+                &["git/.worktrees/project/film.mov", "git/.worktrees/film.mov"][..],
+            ),
+            (
+                "git/.worktrees/project",
+                &["git/.worktrees/project/film.mov"],
+            ),
+            ("git/project/.git", &["git/project/.git/objects/a.pack"]),
+        ] {
+            let search = search_files(&home, folder, ALL_FILES).unwrap();
+            assert_eq!(names(&search.personal, &home), [""; 0], "{folder}");
+            assert_eq!(names(&search.apps.unwrap(), &home), expected);
+            let error = large_files(&home, folder).unwrap_err();
+            assert!(matches!(error, Error::NotSearchable { .. }), "{folder}");
+        }
         // Only the command of the tool removes the folder.
         let error = search_files(&home, "go/pkg/mod", ALL_FILES).unwrap_err();
         assert!(matches!(error, Error::NotSearchable { .. }));

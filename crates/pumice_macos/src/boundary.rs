@@ -129,16 +129,11 @@ fn has_flag(path: &Path, key: &NSURLResourceKey) -> bool {
     })
 }
 
-/// Returns whether the path is in the Library folder, or in a hidden folder directly
-/// in the home folder. Apps and tools keep their data there.
+/// Returns whether the path is in the Library folder, or whether a part of the path
+/// below the home folder is hidden. Apps and tools keep their data there.
 pub(crate) fn is_app_data(home: &Path, path: &Path) -> bool {
     path.strip_prefix(home)
-        .ok()
-        .and_then(|relative| relative.components().next())
-        .is_some_and(|first| {
-            let first = first.as_os_str();
-            first == LIBRARY || is_hidden(first)
-        })
+        .is_ok_and(|relative| relative.starts_with(LIBRARY) || relative.iter().any(is_hidden))
 }
 
 /// Returns the name of the app or the tool that a file belongs to. The names of the
@@ -242,6 +237,14 @@ fn reason(home: &Path, path: &Path, container: &Path) -> Option<String> {
             ));
         }
     }
+    // The user can select a hidden folder in another folder, such as `.git`.
+    let folders = container.strip_prefix(home).ok()?;
+    if let Some(hidden) = folders.iter().find(|name| is_hidden(name)) {
+        return Some(format!(
+            "Tools keep their data in hidden folders such as {}, and a missing file can damage a project. To see the large files there, include the hidden folders in the search",
+            hidden.display()
+        ));
+    }
     reason_against_part(home, container)
 }
 
@@ -270,17 +273,28 @@ mod tests {
             ".cache/uv",
             ".ollama/models/blob",
             "go/pkg/mod/example.com",
+            "git/harbor/.git/objects",
+            "git/.worktrees/harbor/Movies",
         ] {
             let path = home.join(path);
             assert!(reason_against_search(home, &path).is_some(), "{path:?}");
             assert!(reason_against_move(home, &path).is_some(), "{path:?}");
         }
-        for path in ["Documents", "go/src", "git/.worktrees/film.mov"] {
+        for path in ["Documents", "go/src"] {
             let path = home.join(path);
             assert_eq!(reason_against_search(home, &path), None);
             assert_eq!(reason_against_move(home, &path), None);
         }
         assert_eq!(reason_against_search(home, home), None);
+        // The name of the hidden folder itself is sufficient for a search.
+        let git = home.join("git/harbor/.git");
+        assert!(reason_against_search(home, &git).unwrap().contains(".git"));
+        assert!(reason_against_move(home, &git.join("index")).is_some());
+        // Only the name of the file is hidden, so no tool owns the folder.
+        assert_eq!(
+            reason_against_move(home, &home.join("Movies/.recording")),
+            None
+        );
     }
 
     #[test]

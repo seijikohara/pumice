@@ -282,6 +282,7 @@ mod tests {
             "Library/Logs/App/a.log",
             ".cache/uv/archive",
             "go/pkg/mod/data",
+            "git/harbor/.git/objects/a.pack",
             "Documents/deck.key/Data/movie.mov",
         ] {
             let path = home.path.join(path);

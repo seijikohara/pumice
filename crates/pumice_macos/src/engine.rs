@@ -501,7 +501,8 @@ impl Engine {
     /// # Errors
     ///
     /// Returns [`Error::OutsideFolder`] if a folder is not in the home folder,
-    /// [`Error::NotSearchable`] if it contains the data of apps or tools, and
+    /// [`Error::NotSearchable`] if it contains the data of apps or tools, such as a
+    /// hidden folder without [`FileQuery::includes_apps`], and
     /// [`Error::Canceled`] after a cancellation.
     pub fn find_large_files_in(
         &self,

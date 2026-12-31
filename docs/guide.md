@@ -266,6 +266,7 @@ The option is off by default, and Pumice does not store it. The files are in the
 
 - Each file shows its folder, and the app or the tool that it belongs to. If Pumice does not find the app, the row shows the name of a folder.
 - The files cannot move to the Trash, because a missing file can damage its app. Remove the data in the app itself.
+- The files of a hidden folder that you select, such as `.git`, are also in the row.
 - To see a file, click the button with the folder behind its name. The Finder opens.
 - Some caches have their own row in the list. Pumice counts a file in two rows once.
 
