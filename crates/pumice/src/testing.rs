@@ -133,6 +133,7 @@ struct State {
     is_history_closed: bool,
     /// Whether a search for large files ends at a limit.
     is_search_short: bool,
+    closed_folders: u64,
 }
 
 impl Default for State {
@@ -150,6 +151,7 @@ impl Default for State {
             failure: None,
             is_history_closed: false,
             is_search_short: false,
+            closed_folders: 0,
         }
     }
 }
@@ -199,6 +201,11 @@ impl InventedMac {
     /// Lets all later searches for large files end at a limit.
     pub fn shorten_searches(&self) {
         self.state().is_search_short = true;
+    }
+
+    /// Lets all later searches for large files find folders that they cannot read.
+    pub fn close_folders(&self) {
+        self.state().closed_folders = 3;
     }
 
     /// Adds a task whose end no run of the app saw.
@@ -428,10 +435,13 @@ impl Mac for InventedMac {
             }
             report
         });
+        let personal = search(&LARGE_FILES, items);
+        let state = self.state();
         Ok(FileSearch {
-            personal: search(&LARGE_FILES, items),
+            personal,
             apps,
-            is_complete: !self.state().is_search_short,
+            is_complete: !state.is_search_short,
+            unreadable: state.closed_folders,
         })
     }
 

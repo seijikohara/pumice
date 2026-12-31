@@ -58,6 +58,8 @@ pub(crate) struct Tally {
     files: u64,
     last_used: Option<i64>,
     unreadable: u64,
+    /// Whether the time ended before the tally contained all files.
+    is_partial: bool,
     /// The files with several names, by the number of the file.
     linked: HashMap<u64, Shared>,
     /// The identical copies, by the number of their contents.
@@ -113,12 +115,18 @@ impl Tally {
         self.unreadable += 1;
     }
 
+    /// Returns whether the size is too small, because the time ended.
+    pub fn is_partial(&self) -> bool {
+        self.is_partial
+    }
+
     pub fn merge(&mut self, other: Self) {
         self.size += other.size;
         self.freed += other.freed;
         self.files += other.files;
         self.last_used = self.last_used.max(other.last_used);
         self.unreadable += other.unreadable;
+        self.is_partial |= other.is_partial;
         for (key, shared) in other.linked {
             count(
                 &mut self.linked,
@@ -191,7 +199,7 @@ impl<T: Default> Default for Reader<T> {
 /// Measures folders. The result has the same order.
 ///
 /// The scan follows no symbolic link, and it stays on the disk of each folder. After
-/// the deadline, the other folders count as unreadable.
+/// the deadline, the tallies of the other folders are partial.
 pub(crate) fn measure(
     folders: Vec<PathBuf>,
     control: &Control,
@@ -205,7 +213,7 @@ pub(crate) fn measure(
         |(index, path): (usize, PathBuf), state: &mut Reader<HashMap<usize, Tally>>, more| {
             let tally = state.result.entry(index).or_default();
             if deadline.is_over() {
-                tally.add_unreadable();
+                tally.is_partial = true;
                 return;
             }
             let folder = open_folder(&path);

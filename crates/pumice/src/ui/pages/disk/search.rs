@@ -114,12 +114,12 @@ impl DiskPage {
         Some(banner(IconName::CircleAlert, color, reason.clone(), cx))
     }
 
-    /// Shows that the last search for large files ended at a limit.
-    fn render_short_search(&self, cx: &Context<Self>) -> Option<Div> {
-        let text = "The search ended at its limit, so files are missing in the list. Select a folder to search a smaller part.";
+    /// Shows why files can be missing in the result of the last search for large files.
+    fn render_missing_files(&self, cx: &Context<Self>) -> Option<Div> {
+        let disk = self.model.read(cx).disk();
+        let text = missing_files(disk.is_search_short(), disk.unreadable())?;
         let color = level_color(Level::Attention, cx);
-        let is_short = self.model.read(cx).disk().is_search_short();
-        is_short.then(|| banner(IconName::CircleAlert, color, text, cx))
+        Some(banner(IconName::CircleAlert, color, text, cx))
     }
 
     fn render_cargo_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -208,7 +208,7 @@ impl DiskPage {
             "Large files",
             "Your own files from this size. macOS can ask for permissions during the search.",
             self.render_failure(&LARGE_FILES, cx)
-                .or_else(|| self.render_short_search(cx)),
+                .or_else(|| self.render_missing_files(cx)),
             h_flex()
                 .flex_wrap()
                 .gap_2()
@@ -263,6 +263,19 @@ impl DiskPage {
     }
 }
 
+/// Explains why files can be missing in the result of a search for large files.
+fn missing_files(is_short: bool, unreadable: u64) -> Option<String> {
+    let limit = is_short.then(|| {
+        "The search ended at its limit, so files are missing in the list. Select a folder to search a smaller part.".to_owned()
+    });
+    let closed = (unreadable > 0).then(|| {
+        let folders = format::count(usize::try_from(unreadable).unwrap_or(usize::MAX), "folder");
+        format!("Pumice could not read {folders}, so files can be missing in the list. Give Full Disk Access to Pumice, and search again.")
+    });
+    let texts: Vec<String> = limit.into_iter().chain(closed).collect();
+    (!texts.is_empty()).then(|| texts.join(" "))
+}
+
 /// Returns a size without decimals, such as "1 GB".
 fn short_size(size: u64) -> String {
     format_size(size).replace(".0 ", " ")
@@ -291,4 +304,20 @@ fn row(
         )
         .children(message)
         .child(buttons)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_reason_for_a_missing_file_is_visible() {
+        assert_eq!(missing_files(false, 0), None);
+        let limit = missing_files(true, 0).unwrap();
+        assert!(limit.contains("at its limit") && !limit.contains("could not read"));
+        let closed = missing_files(false, 1).unwrap();
+        assert!(closed.starts_with("Pumice could not read 1 folder, so"));
+        let both = missing_files(true, 2).unwrap();
+        assert!(both.contains("at its limit") && both.contains("could not read 2 folders"));
+    }
 }

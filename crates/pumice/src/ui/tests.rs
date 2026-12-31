@@ -471,6 +471,10 @@ fn the_app_knows_that_a_search_ended_at_a_limit(cx: &mut TestAppContext) {
     app.scroll("measure", -1_000.);
     app.click("search-files");
     assert!(app.read(|model| model.disk().is_search_short()));
+    assert_eq!(app.read(|model| model.disk().unreadable()), 0);
+    app.mac.close_folders();
+    app.click("search-files");
+    assert_eq!(app.read(|model| model.disk().unreadable()), 3);
 }
 
 /// Returns the present value of a setting.

@@ -185,6 +185,7 @@ const OTHER: &[(&str, Act)] = &[
     }),
     ("other-disk-short-search", |scene| {
         scene.mac.shorten_searches();
+        scene.mac.close_folders();
         scene.show(Destination::Page(Page::DiskSpace))?;
         scene.model(|model, cx| model.find_large_files(Vec::new(), files(false), cx))
     }),

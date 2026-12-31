@@ -27,6 +27,8 @@ pub struct Disk {
     pub(super) search_failure: Option<(&'static Location, SharedString)>,
     /// Whether the last search for large files ended at a limit.
     is_search_short: bool,
+    /// The number of folders that the last search for large files could not read.
+    unreadable: u64,
 }
 
 /// What the app does with the disk now.
@@ -213,6 +215,7 @@ impl Disk {
     /// Adds the result of a search for large files.
     pub(super) fn add_files(&mut self, search: FileSearch) {
         self.is_search_short = !search.is_complete;
+        self.unreadable = search.unreadable;
         self.add(search.personal);
         match search.apps {
             Some(apps) => self.add(apps),
@@ -225,6 +228,11 @@ impl Disk {
     /// Returns whether the last search for large files ended at a limit.
     pub fn is_search_short(&self) -> bool {
         self.is_search_short
+    }
+
+    /// Returns the number of folders that the last search for large files could not read.
+    pub fn unreadable(&self) -> u64 {
+        self.unreadable
     }
 
     /// Removes items that are in the Trash now, from each location that contains them.
@@ -447,13 +455,16 @@ mod tests {
             personal: report("large-files", &[10]),
             apps,
             is_complete,
+            unreadable: u64::from(!is_complete),
         };
         disk.add_files(search(Some(report("app-files", &[20])), false));
         assert_eq!(disk.total(), 30);
         assert!(disk.is_search_short());
+        assert_eq!(disk.unreadable(), 1);
         disk.add_files(search(None, true));
         assert_eq!(disk.total(), 10);
         assert!(disk.report("app-files").is_none() && !disk.is_search_short());
+        assert_eq!(disk.unreadable(), 0);
     }
 
     #[test]

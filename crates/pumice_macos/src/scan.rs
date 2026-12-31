@@ -261,6 +261,9 @@ pub struct FileSearch {
     /// Whether the search read all folders. A search ends at a limit of its time and
     /// of its number of files.
     pub is_complete: bool,
+    /// The number of folders that macOS did not let Pumice read. Their files are not in
+    /// the reports.
+    pub unreadable: u64,
 }
 
 /// The limits of a search for large files. The Library folder can contain some
@@ -306,24 +309,31 @@ impl Found {
     }
 
     /// Measures the folders, and adds them to the files. Folders below the minimum size
-    /// disappear.
+    /// disappear, and folders without a complete size after the deadline too. Returns
+    /// the number of closed subfolders.
     fn measure_folders(
         &mut self,
         min_size: u64,
         control: &Control,
         deadline: &Deadline,
-    ) -> Result<(), Error> {
+    ) -> Result<u64, Error> {
         let folders = std::mem::take(&mut self.folders);
         let paths = folders.iter().map(|(path, _)| path.clone()).collect();
         let tallies = measure(paths, control, deadline)?;
+        let unreadable = tallies
+            .iter()
+            .cloned()
+            .map(|tally| tally.usage().unreadable);
+        let unreadable = unreadable.sum();
         self.files.extend(
             folders
                 .into_iter()
                 .zip(tallies)
                 .map(|((path, identity), tally)| (path, identity, tally))
+                .filter(|(.., tally)| !tally.is_partial())
                 .filter(|(.., tally)| min_size == 0 || tally.clone().usage().size >= min_size),
         );
-        Ok(())
+        Ok(unreadable)
     }
 
     /// Separates the files of the user from the files of apps and tools. Only the
@@ -634,7 +644,8 @@ pub(crate) fn find_large_files(
     found.folders.dedup();
     // Each thread kept its own number of packages.
     found.shorten(limits, belongs_to_app);
-    found.measure_folders(min_size, control, &deadline)?;
+    let closed_parts = found.measure_folders(min_size, control, &deadline)?;
+    let unreadable = closed_parts + found.unreadable.clone().usage().unreadable;
     let (personal, apps) = found.split(limits.files, belongs_to_app);
     let is_complete = !found.is_shortened && !deadline.was_reached();
     let personal = LocationReport::new(&LARGE_FILES, personal, found.unreadable);
@@ -655,12 +666,13 @@ pub(crate) fn find_large_files(
         personal,
         apps,
         is_complete,
+        unreadable,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
 
     use pumice_core::location;
 
@@ -985,6 +997,58 @@ mod tests {
         assert!(found.is_shortened);
         assert_eq!(found.files[0].0, home.join("4"));
         assert_eq!((found.files.len(), found.folders.len()), (1, 2));
+    }
+
+    #[test]
+    fn a_search_counts_the_folders_that_it_cannot_read() {
+        let (_folder, home) = home();
+        write(&home.join("Movies/film.mov"), SIZE);
+        write(&home.join("VMs/linux.utm/disk"), SIZE);
+        let closed = [
+            home.join("Library/Mail"),
+            home.join("Desktop"),
+            home.join("VMs/linux.utm/closed"),
+        ];
+        let set_mode = |mode| {
+            for folder in &closed {
+                let permissions = fs::Permissions::from_mode(mode);
+                fs::set_permissions(folder, permissions).unwrap();
+            }
+        };
+        closed
+            .iter()
+            .for_each(|folder| fs::create_dir_all(folder).unwrap());
+        set_mode(0o000);
+        let all = search_files(&home, "", ALL_FILES);
+        let personal = FileQuery {
+            includes_apps: false,
+            ..ALL_FILES
+        };
+        let personal = search_files(&home, "", personal);
+        set_mode(0o700);
+        assert_eq!(all.unwrap().unreadable, 3);
+        assert_eq!(personal.unwrap().unreadable, 2);
+        assert_eq!(search_files(&home, "", ALL_FILES).unwrap().unreadable, 0);
+    }
+
+    #[test]
+    fn a_package_without_a_complete_size_is_not_in_the_list() {
+        let (_folder, home) = home();
+        let package = home.join("VMs/linux.utm");
+        write(&package.join("disk"), SIZE);
+        let measure = |deadline: &Deadline| {
+            let identity = Identity { device: 0, file: 0 };
+            let mut found = Found::default();
+            found.folders.push((package.clone(), identity));
+            found
+                .measure_folders(0, &Control::default(), deadline)
+                .unwrap();
+            found.files.len()
+        };
+        assert_eq!(measure(&Deadline::default()), 1);
+        let deadline = Deadline::after(Duration::ZERO);
+        assert_eq!(measure(&deadline), 0);
+        assert!(deadline.was_reached());
     }
 
     #[test]
