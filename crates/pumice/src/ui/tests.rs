@@ -4,10 +4,12 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use futures_channel::mpsc;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Context, ElementId, Entity, ScrollDelta, TestAppContext,
-    base::Root, component::WindowExt as _, point, px, size, test::TestWindowExt as _,
+    AnyWindowHandle, AppContext as _, Context, ElementId, Entity, ScrollDelta, SharedString,
+    TestAppContext, base::Root, component::WindowExt as _, point, px, size,
+    test::TestWindowExt as _,
 };
 use pumice_core::{Action, Level, SettingId, StartupState, TaskId, Value};
+use pumice_macos::FileQuery;
 
 use super::Shell;
 use crate::{
@@ -401,7 +403,11 @@ fn a_refused_search_has_a_reason(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     app.show(Destination::Page(Page::DiskSpace));
     let library = std::env::home_dir().unwrap().join("Library");
-    app.model(|model, cx| model.find_large_files(vec![library], 1, cx));
+    let query = FileQuery {
+        min_size: 1,
+        includes_apps: false,
+    };
+    app.model(|model, cx| model.find_large_files(vec![library], query, cx));
     app.read(|model| {
         let disk = model.disk();
         let reason = disk.search_failure(&pumice_core::LARGE_FILES).unwrap();
@@ -428,6 +434,47 @@ fn a_search_finds_the_files_from_the_selected_size(cx: &mut TestAppContext) {
     };
     assert_eq!(count(&app), Some(2));
     assert!(!app.has("measure"));
+    assert!(app.read(|model| model.disk().report("app-files").is_none()));
+}
+
+#[gpui_kit::test]
+fn the_files_of_apps_are_visible_but_stay(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    app.scroll("measure", -1_000.);
+    app.click("include-app-files");
+    app.click("search-files");
+    let items = app.read(|model| {
+        let report = model.disk().report("app-files").unwrap();
+        report.items.clone()
+    });
+    assert_eq!(items.len(), 2);
+    let shell = app.shell.clone();
+    shell.update(app.cx, |shell, cx| shell.reveal("app-files", cx));
+    assert!(app.has(("reveal-app-files", 0_usize)));
+    assert!(!app.has("select-app-files"));
+    for item in &items {
+        assert!(!app.has(SharedString::from(format!(
+            "item-{}",
+            item.path().display()
+        ))));
+    }
+    app.model(|model, cx| model.select_items(&items, true, cx));
+    assert_eq!(app.read(|model| model.disk().selection().len()), 0);
+}
+
+#[gpui_kit::test]
+fn the_app_knows_that_a_search_ended_at_a_limit(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.mac.shorten_searches();
+    app.show(Destination::Page(Page::DiskSpace));
+    app.scroll("measure", -1_000.);
+    app.click("search-files");
+    assert!(app.read(|model| model.disk().is_search_short()));
+    assert_eq!(app.read(|model| model.disk().unreadable()), 0);
+    app.mac.close_folders();
+    app.click("search-files");
+    assert_eq!(app.read(|model| model.disk().unreadable()), 3);
 }
 
 /// Returns the present value of a setting.

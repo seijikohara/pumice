@@ -21,7 +21,8 @@ use pumice_core::{
     Overview, Reload, SettingId, StartupItem, TaskId, Value,
 };
 use pumice_macos::{
-    AppReport, DamagedPreferences, Item, LocationReport, Machine, SettingState, StartupReport,
+    AppReport, DamagedPreferences, FileQuery, Item, LocationReport, Machine, SettingState,
+    StartupReport,
 };
 
 use crate::{format, mac::Mac, settings::Settings};
@@ -599,6 +600,7 @@ impl Model {
         self.search(
             &CARGO_TARGETS,
             move |mac, control| mac.find_cargo_targets(&folders, control),
+            Disk::add,
             cx,
         );
     }
@@ -607,20 +609,22 @@ impl Model {
     pub fn find_large_files(
         &mut self,
         folders: Vec<PathBuf>,
-        min_size: u64,
+        query: FileQuery,
         cx: &mut Context<Self>,
     ) {
         self.search(
             &LARGE_FILES,
-            move |mac, control| mac.find_large_files(&folders, min_size, control),
+            move |mac, control| mac.find_large_files(&folders, query, control),
+            Disk::add_files,
             cx,
         );
     }
 
-    fn search(
+    fn search<T: Send + 'static>(
         &mut self,
         location: &'static Location,
-        search: impl FnOnce(&dyn Mac, &Control) -> Result<LocationReport, Error> + Send + 'static,
+        search: impl FnOnce(&dyn Mac, &Control) -> Result<T, Error> + Send + 'static,
+        add: impl FnOnce(&mut Disk, T) + 'static,
         cx: &mut Context<Self>,
     ) {
         if self.disk.activity.is_some() {
@@ -635,10 +639,10 @@ impl Model {
         cx.notify();
         self.spawn(
             move |mac| search(mac, &control),
-            |this, result, _| {
+            move |this, result, _| {
                 this.disk.activity = None;
                 match result {
-                    Ok(report) => this.disk.add(report),
+                    Ok(found) => add(&mut this.disk, found),
                     Err(Error::Canceled) => {}
                     Err(error) => {
                         this.disk.search_failure = Some((location, sentence(&error)));

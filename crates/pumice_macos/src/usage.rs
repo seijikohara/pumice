@@ -10,8 +10,8 @@ use std::{
 use pumice_core::{Control, Error};
 
 use crate::{
-    folder::{EntryKind, FolderEntry, FolderReader, never_download, open_folder, private_size},
-    parallel,
+    folder::{Content, ContentReader, EntryKind, FolderEntry, private_size},
+    parallel::{self, Deadline},
 };
 
 /// The disk space of a file or a folder.
@@ -58,6 +58,8 @@ pub(crate) struct Tally {
     files: u64,
     last_used: Option<i64>,
     unreadable: u64,
+    /// Whether the time ended before the tally contained all files.
+    is_partial: bool,
     /// The files with several names, by the number of the file.
     linked: HashMap<u64, Shared>,
     /// The identical copies, by the number of their contents.
@@ -113,12 +115,18 @@ impl Tally {
         self.unreadable += 1;
     }
 
+    /// Returns whether the size is too small, because the time ended.
+    pub fn is_partial(&self) -> bool {
+        self.is_partial
+    }
+
     pub fn merge(&mut self, other: Self) {
         self.size += other.size;
         self.freed += other.freed;
         self.files += other.files;
         self.last_used = self.last_used.max(other.last_used);
         self.unreadable += other.unreadable;
+        self.is_partial |= other.is_partial;
         for (key, shared) in other.linked {
             count(
                 &mut self.linked,
@@ -172,36 +180,27 @@ fn count(map: &mut HashMap<u64, Shared>, key: u64, blocks: Blocks, total: u32, s
         .seen += seen;
 }
 
-/// The state of a thread that reads folders.
-pub(crate) struct Reader<T> {
-    pub folders: FolderReader,
-    pub result: T,
-}
-
-impl<T: Default> Default for Reader<T> {
-    fn default() -> Self {
-        never_download();
-        Self {
-            folders: FolderReader::new(),
-            result: T::default(),
-        }
-    }
-}
-
 /// Measures folders. The result has the same order.
 ///
-/// The scan follows no symbolic link, and it stays on the disk of each folder.
-pub(crate) fn measure(folders: Vec<PathBuf>, control: &Control) -> Result<Vec<Tally>, Error> {
+/// The scan follows no symbolic link, and it stays on the disk of each folder. After
+/// the deadline, the tallies of the other folders are partial.
+pub(crate) fn measure(
+    folders: Vec<PathBuf>,
+    control: &Control,
+    deadline: &Deadline,
+) -> Result<Vec<Tally>, Error> {
     let mut tallies = vec![Tally::default(); folders.len()];
     let jobs = folders.into_iter().enumerate().collect();
-    let states = parallel::run(
+    let results = parallel::run(
         jobs,
         control,
-        |(index, path): (usize, PathBuf), state: &mut Reader<HashMap<usize, Tally>>, more| {
-            let tally = state.result.entry(index).or_default();
-            let folder = open_folder(&path);
-            let entries = folder.and_then(|folder| Ok((state.folders.read(&folder)?, folder)));
-            let (entries, folder) = match entries {
+        deadline,
+        |(_, path): &(usize, PathBuf), reader: &mut ContentReader| reader.read(path),
+        |(index, path), content, tallies: &mut HashMap<usize, Tally>, more| {
+            let tally = tallies.entry(index).or_default();
+            let Content {
+                folder, entries, ..
+            } = match content {
                 Ok(content) => content,
                 // Another program can delete a folder during the scan.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return,
@@ -222,8 +221,11 @@ pub(crate) fn measure(folders: Vec<PathBuf>, control: &Control) -> Result<Vec<Ta
             }
         },
     )?;
-    for (index, tally) in states.into_iter().flat_map(|state| state.result) {
+    for (index, tally) in results.states.into_iter().flatten() {
         tallies[index].merge(tally);
+    }
+    for (index, _) in results.left {
+        tallies[index].is_partial = true;
     }
     Ok(tallies)
 }
@@ -240,7 +242,8 @@ mod tests {
     use super::*;
 
     fn usage(folder: &Path) -> Usage {
-        measure(vec![folder.to_owned()], &Control::default())
+        let folders = vec![folder.to_owned()];
+        measure(folders, &Control::default(), &Deadline::default())
             .unwrap()
             .remove(0)
             .usage()
@@ -360,7 +363,7 @@ mod tests {
         let control = Control::default();
         control.cancel();
         assert!(matches!(
-            measure(vec!["/usr/share".into()], &control),
+            measure(vec!["/usr/share".into()], &control, &Deadline::default()),
             Err(Error::Canceled)
         ));
     }

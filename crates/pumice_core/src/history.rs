@@ -133,7 +133,8 @@ pub enum Place {
 pub enum Outcome {
     /// The operation runs now.
     Running,
-    /// The app ended before the operation, so nobody knows the result.
+    /// The history contains no result. The app ended before the operation, or it could
+    /// not write the result.
     Unknown,
     /// The operation succeeded.
     Done,
@@ -364,8 +365,8 @@ impl History {
     ///
     /// # Errors
     ///
-    /// Returns an error if the file is not writable. The operation must not start
-    /// then.
+    /// Returns an error if the file is not writable. An operation with a way back must
+    /// not start then.
     pub fn begin(&self, record: Record) -> Result<Entry, Error> {
         self.change(|contents| {
             let entry = Entry {

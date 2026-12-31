@@ -1,0 +1,54 @@
+name: Catalog
+
+# Performs all tasks and changes all hidden settings on a temporary Mac. The summary
+# of the run contains the results.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/catalog.yml
+      - crates/pumice_core/src/command.rs
+      - crates/pumice_core/src/control.rs
+      - crates/pumice_core/src/error.rs
+      - crates/pumice_core/src/history.rs
+      - crates/pumice_core/src/setting.rs
+      - crates/pumice_core/src/task.rs
+      - crates/pumice_core/src/value.rs
+      - crates/pumice_macos/examples/check_catalog/**
+      - crates/pumice_macos/src/command.rs
+      - crates/pumice_macos/src/engine.rs
+      - crates/pumice_macos/src/settings.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Tasks and hidden settings
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The other workflows save the cache.
+          save-if: false
+      - name: Build the check
+        run: cargo build -p pumice_macos --example check_catalog --locked
+      - name: Perform the tasks and change the settings
+        # The shell `bash` fails if a command before the pipe fails.
+        shell: bash
+        env:
+          PUMICE_CHANGES_THE_MAC: "true"
+        run: target/debug/examples/check_catalog | tee -a "$GITHUB_STEP_SUMMARY"
