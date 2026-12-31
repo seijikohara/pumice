@@ -14,7 +14,6 @@ use gpui_kit::{
 use super::{
     dialogs, notices,
     pages::{DiskPage, HealthPage, HistoryPage, SettingsPage, StartupPage, SymptomsPage},
-    sidebar::Sidebar,
     system::System,
 };
 use crate::{
@@ -38,7 +37,6 @@ const DIALOG_EXIT: Duration = Duration::from_millis(300);
 pub struct Shell {
     focus: FocusHandle,
     model: Entity<Model>,
-    sidebar: Entity<Sidebar>,
     page: Page,
     health: Entity<HealthPage>,
     symptoms: Entity<SymptomsPage>,
@@ -83,7 +81,6 @@ impl Shell {
         focus.focus(window, cx);
         Self {
             focus,
-            sidebar: cx.new(|cx| Sidebar::new(model.clone(), cx)),
             page: Page::default(),
             health: cx.new(|cx| HealthPage::new(model.clone(), cx)),
             symptoms: cx.new(|cx| SymptomsPage::new(model.clone(), window, cx)),
@@ -147,9 +144,6 @@ impl Shell {
                 Page::HiddenSettings
             }
         };
-        let page = self.page;
-        self.sidebar
-            .update(cx, |sidebar, cx| sidebar.set_page(page, cx));
         self.page_focus(cx).focus(window, cx);
         cx.notify();
     }
@@ -345,7 +339,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(self.sidebar.clone())
+                    .child(self.render_sidebar(cx))
                     .child(div().flex_1().min_w_0().h_full().child(self.view())),
             )
             .when(self.is_closing, |this| {

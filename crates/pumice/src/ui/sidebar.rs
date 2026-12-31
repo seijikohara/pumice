@@ -1,19 +1,19 @@
 //! The pages of the window.
 
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window,
+    ClickEvent, Context, IntoElement, ParentElement as _, Pixels, Styled as _,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, spinner::Spinner, v_flex,
+        ActiveTheme as _, Sizable as _, h_flex,
+        sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem},
+        spinner::Spinner,
     },
     div,
     prelude::FluentBuilder as _,
     px,
 };
 
+use super::Shell;
 use crate::{
-    actions::{LIST_CONTEXT, SelectNext, SelectPrevious},
     assets::IconName,
     format,
     model::{Destination, Model, Page},
@@ -22,14 +22,6 @@ use crate::{
 
 /// The width of the sidebar.
 pub const WIDTH: Pixels = px(220.);
-const ROW_HEIGHT: Pixels = px(32.);
-
-pub struct Sidebar {
-    model: Entity<Model>,
-    page: Page,
-    focus: FocusHandle,
-    _refresh: Subscription,
-}
 
 impl Page {
     /// The pages in the order of the sidebar.
@@ -87,55 +79,17 @@ impl Page {
     }
 }
 
-impl Focusable for Sidebar {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl Sidebar {
-    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
-        Self {
-            _refresh: cx.observe(&model, |_, _, cx| cx.notify()),
-            model,
-            page: Page::default(),
-            focus: cx.focus_handle().tab_stop(true),
-        }
+impl Shell {
+    pub(super) fn render_sidebar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pages = Page::ALL.map(|page| self.render_sidebar_page(page, cx));
+        Sidebar::new("pages")
+            .w(WIDTH)
+            .collapsible(false)
+            .child(SidebarGroup::new("Pages").child(SidebarMenu::new().children(pages)))
     }
 
-    /// Marks the page that the window shows.
-    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.page = page;
-        cx.notify();
-    }
-
-    /// Shows the page before or after the present one. The keyboard focus stays
-    /// in the sidebar.
-    fn step(&mut self, distance: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let position = Page::ALL.iter().position(|page| *page == self.page);
-        let target = position.unwrap_or(0).saturating_add_signed(distance);
-        if let Some(&page) = Page::ALL.get(target) {
-            self.show(page, cx);
-            let focus = self.focus.clone();
-            window.defer(cx, move |window, cx| focus.focus(window, cx));
-        }
-    }
-
-    fn show(&self, page: Page, cx: &mut Context<Self>) {
-        self.model
-            .update(cx, |model, cx| model.show(Destination::Page(page), cx));
-    }
-
-    fn render_page(
-        &self,
-        page: Page,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let is_selected = page == self.page;
-        let is_focused =
-            is_selected && self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let model = self.model.read(cx);
+    fn render_sidebar_page(&self, page: Page, cx: &Context<Self>) -> SidebarMenuItem {
+        let model = self.model().read(cx);
         let (count, meaning) = page.count(model);
         let is_working = page.is_working(model);
         let label = if count > 0 {
@@ -143,72 +97,37 @@ impl Sidebar {
         } else {
             page.label().to_owned()
         };
-        let theme = cx.theme();
-        h_flex()
+        let model = self.model().clone();
+        SidebarMenuItem::new(page.label())
             .id(page.label())
-            .role(Role::Tab)
-            .aria_label(label)
-            .aria_selected(is_selected)
-            .h(ROW_HEIGHT)
-            .px_2()
-            .gap_2()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(if is_focused {
-                theme.ring
-            } else {
-                gpui_kit::transparent_black()
-            })
+            .icon(page.icon())
+            .accessibility_label(label)
+            .active(page == self.page())
             .text_size(BODY)
-            .cursor_default()
-            .when(is_selected, |this| {
-                this.bg(theme.sidebar_accent).font_medium()
+            .when(is_working || count > 0, |this| {
+                this.suffix(move |_, cx| {
+                    h_flex()
+                        .gap_2()
+                        .when(is_working, |this| this.child(Spinner::new().xsmall()))
+                        .when(count > 0, |this| {
+                            this.child(
+                                div()
+                                    .text_size(CAPTION)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format::digits(count)),
+                            )
+                        })
+                })
             })
-            .when(!is_selected, |this| {
-                this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
-                    .active(|this| this.bg(theme.sidebar_accent.opacity(0.8)))
+            .on_click(move |event, window, cx| {
+                model.update(cx, |model, cx| model.show(Destination::Page(page), cx));
+                // The new page takes the focus. The keys then need the focus back to
+                // open the next page.
+                if let ClickEvent::Keyboard(_) = event
+                    && let Some(focus) = window.focused(cx)
+                {
+                    window.defer(cx, move |window, cx| focus.focus(window, cx));
+                }
             })
-            .child(Icon::new(page.icon()).small().text_color(if is_selected {
-                theme.primary
-            } else {
-                theme.muted_foreground
-            }))
-            .child(div().flex_1().child(page.label()))
-            .when(is_working, |this| this.child(Spinner::new().xsmall()))
-            .when(count > 0, |this| {
-                this.child(
-                    div()
-                        .text_size(CAPTION)
-                        .text_color(theme.muted_foreground)
-                        .child(format::digits(count)),
-                )
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.show(page, cx)))
-    }
-}
-
-impl Render for Sidebar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = Page::ALL.map(|page| self.render_page(page, window, cx));
-        let theme = cx.theme();
-        v_flex()
-            .id("pages")
-            .role(Role::TabList)
-            .aria_label("Pages")
-            .key_context(LIST_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &SelectNext, window, cx| this.step(1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &SelectPrevious, window, cx| this.step(-1, window, cx)),
-            )
-            .flex_none()
-            .w(WIDTH)
-            .h_full()
-            .p_2()
-            .gap_0p5()
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.sidebar_border)
-            .children(pages)
     }
 }

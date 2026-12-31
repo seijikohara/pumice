@@ -84,6 +84,21 @@ impl<'a> TestApp<'a> {
         self.cx.run_until_parked();
     }
 
+    /// Clicks a page in the sidebar.
+    fn click_page(&mut self, position: usize) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                let items = window.find_all("sidebar-item");
+                let [.., row, _] = items[position].path() else {
+                    panic!("the item is in no row");
+                };
+                window.click(row.clone(), cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
     fn scroll(&mut self, id: impl Into<ElementId>, distance: f32) {
         let delta = ScrollDelta::Pixels(point(px(0.), px(distance)));
         self.cx
@@ -225,6 +240,44 @@ fn the_keys_show_the_pages(cx: &mut TestAppContext) {
         app.press(&format!("cmd-{key}"));
         assert_eq!(app.page(), page);
     }
+}
+
+#[gpui_kit::test]
+fn the_keys_of_the_sidebar_open_a_page(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.focus_next("Tree");
+    app.press("down");
+    assert_eq!(app.page(), Page::Health);
+    app.press("enter");
+    assert_eq!(app.page(), Page::Symptoms);
+    // The focus stays in the sidebar for the next page.
+    assert_eq!(app.focused_role().as_deref(), Some("Tree"));
+    app.press("down");
+    app.press("space");
+    assert_eq!(app.page(), Page::DiskSpace);
+    app.press("end");
+    app.press("enter");
+    assert_eq!(app.page(), Page::History);
+}
+
+#[gpui_kit::test]
+fn a_click_in_the_sidebar_moves_the_focus_to_the_page(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let (third, last) = (2, 5);
+    app.click_page(third);
+    assert_eq!(app.page(), Page::DiskSpace);
+    assert_ne!(app.focused_role().as_deref(), Some("Tree"));
+    app.click_page(last);
+    assert_eq!(app.page(), Page::History);
+}
+
+#[gpui_kit::test]
+fn the_sidebar_reads_its_numbers(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let pages = app.accessible_texts("TreeItem");
+    assert_eq!(pages.len(), Page::ALL.len());
+    assert!(pages.contains(&"Health, 2 need attention".to_owned()));
+    assert!(pages.contains(&"Symptoms".to_owned()));
 }
 
 #[gpui_kit::test]
