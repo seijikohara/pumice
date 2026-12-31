@@ -5,13 +5,21 @@ This document adds details to [Contribute to Pumice](../CONTRIBUTING.md), which 
 
 ## What the tests change
 
-The tests run on the Mac of the developer, so they follow these rules:
+The command `cargo test --workspace` runs on the Mac of the developer, so its tests follow these rules:
 
-- They change settings only in domains that start with `io.github.seijikohara.pumice.tests`. macOS keeps an empty file for each of these domains in `~/Library/Preferences`, and the end of each test removes it.
-- They create files only in temporary folders. Some of these files move to the Trash and back.
+- They do not move files to the real Trash, and they do not read or change the real settings.
+- They create files only in temporary folders.
 - They create launch agents only in temporary folders, and they never load one. A script in the same folder replaces `launchctl`.
 - They compile the scripts for an administrator with `osacompile`, and they never run one. macOS shows no password window.
 - They do not run a task that changes something.
+
+Some tests need the real Trash or the real settings. They have the attribute `#[ignore]` with the reason, and `ci.yml` runs them on a temporary Mac of GitHub:
+
+- **Trash:** The tests move temporary files to the Trash and back.
+- **Settings:** The tests change only the user defaults of the test program and domains that start with `io.github.seijikohara.pumice.tests`. The end of each test removes its files from `~/Library/Preferences`.
+
+> [!CAUTION]
+> The command `cargo test --workspace -- --ignored` uses the Trash and changes the settings of the Mac that runs it. Do not run it on your own Mac.
 
 Test these functions by hand on a Mac that you can change:
 

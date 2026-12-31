@@ -862,6 +862,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn a_setting_returns_to_the_first_value() {
         let setting = TestSetting::new("io.github.seijikohara.pumice.tests.first", Host::Any);
         let (_folder, engine) = engine();
@@ -882,6 +883,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn a_setting_refuses_a_foreign_value() {
         let setting = TestSetting::new("io.github.seijikohara.pumice.tests.foreign", Host::Any);
         let (_folder, engine) = engine();
@@ -894,6 +896,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn an_undone_setting_is_not_changed() {
         let setting = TestSetting::new("io.github.seijikohara.pumice.tests.undo", Host::Any);
         let (_folder, engine) = engine();
@@ -904,6 +907,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn a_setting_changes_only_with_a_record() {
         let setting = TestSetting::new("io.github.seijikohara.pumice.tests.record", Host::Any);
         let (_folder, engine) = engine();
@@ -922,6 +926,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the test uses the real Trash"]
     fn the_history_returns_the_items_of_one_move() {
         let (_folder, engine) = engine();
         let items = logs(&engine, &["a.log", "b.log", "c.log"]);

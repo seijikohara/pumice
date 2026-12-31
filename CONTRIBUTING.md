@@ -72,7 +72,7 @@ These modules contain the most important decisions:
 - **A check for each task:** Explain in `check` how the user finds out whether an interrupted task did its work.
 - **No loss without a question:** Ask before a task or a command deletes data. Name the data in the question.
 - **No commands in the core:** `pumice_core` receives text and values, and starts no command.
-- **No change to the Mac of the developer:** The tests of the window use the invented Mac in `testing.rs`. The other tests follow the [rules for the tests](docs/development.md#what-the-tests-change).
+- **No change to the Mac of the developer:** The tests of the window use the invented Mac in `testing.rs`. A test that uses the real Trash or the real settings needs the attribute `#[ignore]` with a reason. The other tests follow the [rules for the tests](docs/development.md#what-the-tests-change).
 - **A next step in each error:** Describe the cause in plain words, and tell the user what to do.
 - **Invented names in tests and images:** Never add real names, paths, or apps of your Mac to the repository.
 - **A reason for each `unsafe` block:** Describe in a `SAFETY` comment why the call is correct.

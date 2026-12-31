@@ -220,8 +220,8 @@ mod tests {
     use super::*;
     use crate::scan::scan;
 
-    /// The tests use the real Trash. Each of them moves its item back, so the Trash
-    /// stays as it was.
+    /// A folder that is the home folder of the tests. A successful move uses the real
+    /// Trash, so the tests with such a move run only on the Mac of the workflow.
     struct Home {
         _folder: tempfile::TempDir,
         path: PathBuf,
@@ -295,6 +295,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the test uses the real Trash"]
     fn an_item_moves_to_the_trash_and_back() {
         let home = Home::new();
         let item = home.item();
@@ -416,6 +417,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the test uses the real Trash"]
     fn an_item_that_changes_during_the_move_returns() {
         let home = Home::new();
         let item = home.item();
