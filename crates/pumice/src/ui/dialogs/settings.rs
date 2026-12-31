@@ -45,7 +45,12 @@ pub fn open(model: &Entity<Model>, window: &mut Window, cx: &mut App) {
         state,
     });
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Settings").w(px(WIDTH)).child(view.clone())
+        dialog
+            .title("Settings")
+            .w(px(WIDTH))
+            // The Return key in the search field must not hide the results.
+            .on_ok(|_, _, _| false)
+            .child(view.clone())
     });
 }
 

@@ -309,7 +309,9 @@ impl SymptomsPage {
             .outline()
             .small()
             .label("Try the next step")
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(index + 1, cx)));
+            // The button stays visible while its step closes. A second click must not close
+            // the next step.
+            .on_click(cx.listener(move |this, _, _, cx| this.open(index + 1, cx)));
         // A task that only reads cannot solve a problem.
         if task.impact == Impact::ReadsOnly {
             return has_next.then(|| h_flex().child(next).into_any_element());

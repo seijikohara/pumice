@@ -278,9 +278,9 @@ impl SymptomsPage {
         }
     }
 
-    /// Opens another remedy, or closes the open one.
-    fn toggle(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.open = (self.open != Some(index)).then_some(index);
+    /// Opens a remedy, and closes the other ones.
+    fn open(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.open = Some(index);
         self.answer = None;
         cx.notify();
     }

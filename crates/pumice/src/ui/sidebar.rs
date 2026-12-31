@@ -1,7 +1,8 @@
 //! The pages of the window.
 
 use gpui_kit::{
-    ClickEvent, Context, IntoElement, ParentElement as _, Pixels, Styled as _,
+    ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Styled as _,
     component::{
         ActiveTheme as _, Sizable as _, h_flex,
         sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem},
@@ -16,7 +17,7 @@ use super::Shell;
 use crate::{
     assets::IconName,
     format,
-    model::{Destination, Model, Page},
+    model::{Model, Page},
     theme::{BODY, CAPTION},
 };
 
@@ -82,10 +83,18 @@ impl Page {
 impl Shell {
     pub(super) fn render_sidebar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let pages = Page::ALL.map(|page| self.render_sidebar_page(page, cx));
-        Sidebar::new("pages")
-            .w(WIDTH)
-            .collapsible(false)
-            .child(SidebarGroup::new("Pages").child(SidebarMenu::new().children(pages)))
+        // The component returns the focus to the item that had the focus last. A new ID
+        // removes the memory, so the Tab key leads to the open page.
+        div()
+            .id(("sidebar", self.visits()))
+            .flex_none()
+            .h_full()
+            .child(
+                Sidebar::new("pages")
+                    .w(WIDTH)
+                    .collapsible(false)
+                    .child(SidebarGroup::new("Pages").child(SidebarMenu::new().children(pages))),
+            )
     }
 
     fn render_sidebar_page(&self, page: Page, cx: &Context<Self>) -> SidebarMenuItem {
@@ -97,7 +106,6 @@ impl Shell {
         } else {
             page.label().to_owned()
         };
-        let model = self.model().clone();
         SidebarMenuItem::new(page.label())
             .id(page.label())
             .icon(page.icon())
@@ -123,15 +131,9 @@ impl Shell {
                         })
                 })
             })
-            .on_click(move |event, window, cx| {
-                model.update(cx, |model, cx| model.show(Destination::Page(page), cx));
-                // The new page takes the focus. The keys then need the focus back to
-                // open the next page.
-                if let ClickEvent::Keyboard(_) = event
-                    && let Some(focus) = window.focused(cx)
-                {
-                    window.defer(cx, move |window, cx| focus.focus(window, cx));
-                }
-            })
+            .on_click(cx.listener(move |shell, event, window, cx| match event {
+                ClickEvent::Keyboard(_) => shell.show_from_sidebar(page, cx),
+                _ => shell.show_page(page, window, cx),
+            }))
     }
 }

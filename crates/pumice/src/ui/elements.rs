@@ -247,7 +247,11 @@ pub fn sources(sources: &'static [Source], cx: &App) -> impl IntoElement {
 /// The component `Clipboard` is only the button, without a place for the text.
 pub fn commands(id: impl Into<ElementId>, lines: &[String], cx: &App) -> impl IntoElement {
     let theme = cx.theme();
+    let commands = SharedString::from(lines.join("\n"));
     h_flex()
+        // The button ignores clicks for two seconds after a copy. With the commands in the
+        // path of its ID, the button of other commands works at once.
+        .id(commands.clone())
         .w_full()
         .items_start()
         .gap_2()
@@ -268,7 +272,7 @@ pub fn commands(id: impl Into<ElementId>, lines: &[String], cx: &App) -> impl In
         .child(
             Clipboard::new(id)
                 .small()
-                .value(lines.join("\n"))
+                .value(commands)
                 .tooltip("Copy the command")
                 .accessibility_label("Copy the command")
                 .on_copied(|_, window, cx| confirm_copy(window, cx)),

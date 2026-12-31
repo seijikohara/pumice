@@ -38,6 +38,8 @@ pub struct Shell {
     focus: FocusHandle,
     model: Entity<Model>,
     page: Page,
+    /// The number of the pages that the window showed without the keys of the sidebar.
+    visits: usize,
     health: Entity<HealthPage>,
     symptoms: Entity<SymptomsPage>,
     disk: Entity<DiskPage>,
@@ -82,6 +84,7 @@ impl Shell {
         Self {
             focus,
             page: Page::default(),
+            visits: 0,
             health: cx.new(|cx| HealthPage::new(model.clone(), cx)),
             symptoms: cx.new(|cx| SymptomsPage::new(model.clone(), window, cx)),
             disk: cx.new(|cx| DiskPage::new(model.clone(), cx)),
@@ -144,8 +147,21 @@ impl Shell {
                 Page::HiddenSettings
             }
         };
+        self.visits += 1;
         self.page_focus(cx).focus(window, cx);
         cx.notify();
+    }
+
+    /// Shows a page after a key in the sidebar. The sidebar keeps the focus, so the keys can
+    /// open the next page.
+    pub(super) fn show_from_sidebar(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        cx.notify();
+    }
+
+    /// Returns a number that changes when the sidebar must forget its last item.
+    pub(super) fn visits(&self) -> usize {
+        self.visits
     }
 
     /// Shows a measured location with its items. The pictures use the function.
@@ -154,7 +170,7 @@ impl Shell {
         self.disk.update(cx, |page, cx| page.reveal(location, cx));
     }
 
-    fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.show(Destination::Page(page), window, cx);
     }
 

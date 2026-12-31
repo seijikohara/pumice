@@ -262,6 +262,20 @@ fn the_keys_of_the_sidebar_open_a_page(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_keys_of_the_sidebar_start_at_the_open_page(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.focus_next("Tree");
+    for key in ["down", "down", "enter"] {
+        app.press(key);
+    }
+    assert_eq!(app.page(), Page::DiskSpace);
+    app.press("cmd-6");
+    app.focus_next("Tree");
+    app.press("enter");
+    assert_eq!(app.page(), Page::History);
+}
+
+#[gpui_kit::test]
 fn a_click_in_the_sidebar_moves_the_focus_to_the_page(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     let (third, last) = (2, 5);
@@ -346,6 +360,20 @@ fn a_symptom_shows_one_step_at_a_time(cx: &mut TestAppContext) {
         app.press(key);
         assert!(app.is_open(first), "{key}");
     }
+}
+
+#[gpui_kit::test]
+fn a_double_click_opens_only_the_next_step(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.cx.update(|cx| cx.set_reduce_motion(false));
+    app.show(Destination::Symptom("icon"));
+    app.click("run");
+    // The button stays visible while its step closes with a motion.
+    for _ in 0..2 {
+        app.click("next-step");
+    }
+    let is_open = [0_usize, 1].map(|index| app.is_open(("trigger", index)));
+    assert_eq!(is_open, [false, true]);
 }
 
 #[gpui_kit::test]
@@ -480,6 +508,22 @@ fn the_keys_open_and_close_the_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn return_keeps_the_settings_open(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-,");
+    app.input("size");
+    // The first Escape key removes the text of the search.
+    for key in ["enter", "escape"] {
+        app.press(key);
+        app.wait_for_dialog();
+        assert!(app.has("larger-text"), "{key}");
+    }
+    app.press("escape");
+    app.wait_for_dialog();
+    assert!(!app.has("larger-text"));
+}
+
+#[gpui_kit::test]
 fn the_settings_apply_at_once(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     let values = |app: &mut TestApp| app.cx.update(|cx| Settings::get(cx).clone());
@@ -506,13 +550,17 @@ fn the_settings_apply_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_button_copies_the_command(cx: &mut TestAppContext) {
+fn a_button_copies_its_own_command(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
-    app.show(Destination::Task(TaskId::RestartFinder));
-    app.click("copy-task");
-    let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
-    let commands = TaskId::RestartFinder.task().shown_commands();
-    assert_eq!(copied, Some(commands.join("\n")));
+    // A button ignores further clicks for two seconds. The button of another command must
+    // work at once.
+    for id in [TaskId::RestartFinder, TaskId::ResetFontDatabases] {
+        app.show(Destination::Task(id));
+        app.click("copy-task");
+        let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+        let commands = id.task().shown_commands();
+        assert_eq!(copied, Some(commands.join("\n")));
+    }
 }
 
 #[gpui_kit::test]

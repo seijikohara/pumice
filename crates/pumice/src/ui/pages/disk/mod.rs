@@ -205,10 +205,11 @@ impl DiskPage {
         let state = v_flex()
             .flex_1()
             .min_w_0()
-            .child(div().truncate().font_medium().child(count))
+            // In the smallest window, the text needs two lines beside the buttons.
+            .child(div().font_medium().child(count))
             .when(total.shares_space(), |this| {
                 let freed = format!("Only {} become free", format_size(total.freed));
-                this.child(caption(freed, cx).truncate())
+                this.child(caption(freed, cx))
             });
         let clear = Button::new("clear-selection")
             .ghost()
