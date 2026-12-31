@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// The width of the sidebar.
-pub const WIDTH: Pixels = px(220.);
+pub const WIDTH: Pixels = px(240.);
 
 impl Page {
     /// The pages in the order of the sidebar.
