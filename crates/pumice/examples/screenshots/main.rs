@@ -292,6 +292,16 @@ const OTHER: &[(&str, Act)] = &[
     }),
     ("other-commands", |scene| scene.press("cmd-k")),
     ("other-app-settings", |scene| scene.press("cmd-,")),
+    ("other-app-settings-history", |scene| {
+        scene.press("cmd-, tab down enter")
+    }),
+    ("other-app-settings-search", |scene| {
+        scene.press("cmd-, s o u n d")
+    }),
+    ("small-app-settings", |scene| {
+        scene.show_large(Page::Health)?;
+        scene.press("cmd-,")
+    }),
 ];
 
 fn main() -> Result<()> {

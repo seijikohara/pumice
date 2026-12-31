@@ -84,12 +84,13 @@ impl<'a> TestApp<'a> {
         self.cx.run_until_parked();
     }
 
-    /// Clicks a page in the sidebar.
-    fn click_page(&mut self, position: usize) {
+    /// Clicks an item in the sidebar with an ID.
+    fn click_item(&mut self, sidebar: &'static str, position: usize) {
         self.cx
             .update_window(self.window, |_, window, cx| {
                 window.render_frame(cx);
-                let items = window.find_all("sidebar-item");
+                let mut items = window.find_all("sidebar-item");
+                items.retain(|item| item.path().contains(&sidebar.into()));
                 let [.., row, _] = items[position].path() else {
                     panic!("the item is in no row");
                 };
@@ -264,10 +265,10 @@ fn the_keys_of_the_sidebar_open_a_page(cx: &mut TestAppContext) {
 fn a_click_in_the_sidebar_moves_the_focus_to_the_page(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     let (third, last) = (2, 5);
-    app.click_page(third);
+    app.click_item("pages", third);
     assert_eq!(app.page(), Page::DiskSpace);
     assert_ne!(app.focused_role().as_deref(), Some("Tree"));
-    app.click_page(last);
+    app.click_item("pages", last);
     assert_eq!(app.page(), Page::History);
 }
 
@@ -446,6 +447,8 @@ fn the_text_size_has_keys(cx: &mut TestAppContext) {
 fn the_history_disappears_after_a_confirmation(cx: &mut TestAppContext) {
     let mut app = TestApp::new(cx);
     app.press("cmd-,");
+    let second = 1;
+    app.click_item("settings-sidebar", second);
     app.click("clear-history");
     assert!(app.read(|model| !model.history().value().unwrap().entries.is_empty()));
     app.click("perform");
@@ -453,6 +456,53 @@ fn the_history_disappears_after_a_confirmation(cx: &mut TestAppContext) {
     assert!(app.read(|model| model.history().value().unwrap().entries.is_empty()));
     app.model(|model, cx| model.refresh(Page::History, cx));
     assert!(app.read(|model| model.history().value().unwrap().entries.is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_keys_open_and_close_the_settings(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-,");
+    let pages = Page::ALL.len();
+    assert_eq!(app.accessible_texts("TreeItem").len(), pages + 2);
+    // The search field has the first focus. The list and the controls follow.
+    let mut roles = vec![app.focused_role()];
+    for _ in 0..4 {
+        app.press("tab");
+        roles.push(app.focused_role());
+    }
+    let expected = ["TextInput", "Tree", "Button", "Button", "Switch"];
+    assert_eq!(roles, expected.map(|role| Some(role.to_owned())));
+    app.press("escape");
+    app.wait_for_dialog();
+    assert_eq!(app.accessible_texts("TreeItem").len(), pages);
+    app.press("cmd-2");
+    assert_eq!(app.page(), Page::Symptoms);
+}
+
+#[gpui_kit::test]
+fn the_settings_apply_at_once(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let values = |app: &mut TestApp| app.cx.update(|cx| Settings::get(cx).clone());
+    let percent = |app: &mut TestApp| {
+        let mut texts = app.accessible_texts("Label");
+        texts.retain(|text| text.ends_with('%'));
+        texts
+    };
+    app.press("cmd-,");
+    assert_eq!(percent(&mut app), ["100%"]);
+    app.click("larger-text");
+    assert_eq!(values(&mut app).text_percent(), 106);
+    assert_eq!(percent(&mut app), ["106%"]);
+    // Another command can change the value while the dialog is open.
+    app.cx
+        .update(|cx| Settings::update(cx, Values::reset_text_size));
+    assert_eq!(percent(&mut app), ["100%"]);
+    app.click("smaller-text");
+    assert_eq!(percent(&mut app), ["93%"]);
+    app.click("reset-text");
+    assert_eq!(percent(&mut app), ["100%"]);
+    app.click("check");
+    assert!(!values(&mut app).plays_trash_sound);
 }
 
 #[gpui_kit::test]
