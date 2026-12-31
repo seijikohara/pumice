@@ -15,13 +15,42 @@ The tests run on the Mac of the developer, so they follow these rules:
 
 Test these functions by hand on a Mac that you can change:
 
-- Each task of the catalog, except the tasks that only list something
-- The visible effect of each setting
+- The visible effect of each task and of each setting
+- The password window for the tasks of an administrator
 - The start and the stop of a launch agent
 - The commands of `Removal::Command`
 - The way back from the Trash without Full Disk Access
 - The Quit command of the Dock and a logout during a running operation
 - The move of a file that iCloud synchronizes
+
+## Check the catalogs on a temporary Mac
+
+The example `check_catalog` performs all tasks and changes all hidden settings. The workflow `catalog.yml` starts the example on a temporary Mac of GitHub:
+
+- **Pull request:** The workflow runs if the pull request changes a catalog, the code that runs the commands, or the check.
+- **By hand:** Run `gh workflow run catalog.yml --ref <branch>`.
+
+> [!CAUTION]
+> The example deletes caches, print jobs, and snapshots. Never set the variable `PUMICE_CHANGES_THE_MAC` on your own Mac.
+
+Without the value `true` in both `GITHUB_ACTIONS` and `PUMICE_CHANGES_THE_MAC`, the example fails and changes nothing.
+
+The summary of the run contains a table with the result of each entry:
+
+| Entry | Steps of the check |
+| --- | --- |
+| Task of the user | Performs the task with `Engine::run_task` |
+| Task of an administrator | Runs the same programs and arguments with `sudo -n`, because nobody can enter a password |
+| Hidden setting | Writes and reads each value with the functions of the app. After a restart of the reader, the check reads the value again and restores the earlier one. |
+
+| Result | Meaning |
+| --- | --- |
+| **Confirmed** | A program can read the effect, such as a new process number or an empty print queue. |
+| **Not confirmed** | The temporary Mac cannot show the effect. The row contains the reason, and the check continues. |
+| **Failed** or **Missing** | A command failed, or the effect contradicts the catalog. The check fails at its end. |
+
+- **Screen:** The check cannot see the visible effect.
+- **Login:** The check cannot log out. For a setting that needs a new login, the check restarts only the settings service.
 
 ## Measurements
 

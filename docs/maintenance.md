@@ -19,6 +19,7 @@ The fields of a location must also agree with its text in `effect`:
 A symptom has no source of its own, because it only refers to tasks and to pages of Pumice.
 
 Check the entries again after each new major version of macOS.
+The [check of the catalogs](development.md#check-the-catalogs-on-a-temporary-mac) performs all tasks and changes all settings on a temporary Mac.
 
 ## Commands that Pumice does not use
 

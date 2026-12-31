@@ -36,6 +36,7 @@ A task that you run, a setting that you change, and an item that you move are re
 | `script/third-party-licenses` | Collects the licenses of the dependencies for the app bundle |
 | `.github/workflows/ci.yml` | Checks each pull request and each commit on `develop` |
 | `.github/workflows/build.yml` | Tests a commit and builds the app bundle for the next two workflows |
+| `.github/workflows/catalog.yml` | Performs all tasks and changes all hidden settings on a temporary Mac |
 | `.github/workflows/nightly.yml` | Replaces the nightly build |
 | `.github/workflows/release.yml` | Publishes a release |
 
@@ -62,7 +63,7 @@ These modules contain the most important decisions:
 
 ### Rules for a change
 
-- **Proof for each entry of a catalog:** An entry needs a source and a proof on macOS 26. Read the [conditions](docs/maintenance.md#conditions-for-an-entry) first.
+- **Proof for each entry of a catalog:** An entry needs a source and a proof on macOS 26. Read the [conditions](docs/maintenance.md#conditions-for-an-entry) first. After a change of a task or a setting, read the results of the [check on a temporary Mac](docs/development.md#check-the-catalogs-on-a-temporary-mac).
 - **Only fixed commands for an administrator:** Each command with the rights of an administrator is a constant in `task.rs`. No input can reach it.
 - **No change to the protection of macOS:** Never use a tool in the [list of excluded commands](docs/maintenance.md#commands-that-pumice-does-not-use).
 - **No direct deletion:** Move an item to the Trash, or run the command of the tool that owns it.

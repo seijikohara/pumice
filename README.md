@@ -158,8 +158,7 @@ The values come from a release build on December 31, 2026. These conditions appl
 - **iCloud:** If iCloud synchronizes a file, a move to the Trash also removes it from your other devices. Pumice says so before the move.
 - **Permissions:** Without Full Disk Access, Pumice cannot read some folders, the last backup, and the login items. The user guide explains [the effects](docs/guide.md#give-full-disk-access).
 - **Security settings:** Pumice does not read or change System Integrity Protection and Gatekeeper.
-- **Tested tasks:** During the development, only the task **Show the local snapshots** ran completely. For the other 13 tasks, the tests cover only the commands.
-- **Tested settings:** Nobody confirmed the visible effect of the 25 hidden settings. macOS 26 contains their names, and a document describes each effect.
+- **Visible effects:** An automatic check performs all tasks and changes all hidden settings on a temporary Mac of GitHub. The check cannot see the screen, so nobody confirmed each visible effect.
 - **No scheduled cleaning:** Pumice does not clean on a schedule and does not recommend it. macOS creates a removed cache again, and performs its own maintenance.
 - **Not included:** Pumice does not search for malware, uninstall apps, or release memory.
 - **Languages:** The app is available only in English.
