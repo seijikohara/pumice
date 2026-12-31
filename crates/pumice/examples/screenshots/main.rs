@@ -33,6 +33,7 @@ use pumice::{
     ui::Shell,
 };
 use pumice_core::{SettingId, TaskId, Value, location};
+use pumice_macos::FileQuery;
 
 const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
 /// The size for the scenes whose names start with [`SMALL`].
@@ -143,6 +144,14 @@ fn measure(scene: &mut Scene<'_>) -> Result<()> {
     scene.model(move |model, cx| model.measure_all(&protected, cx))
 }
 
+/// Returns the query for all large files, also for the files of apps.
+const fn files(includes_apps: bool) -> FileQuery {
+    FileQuery {
+        min_size: 0,
+        includes_apps,
+    }
+}
+
 /// Other states that show problems of the layout.
 const OTHER: &[(&str, Act)] = &[
     ("other-disk-start", |scene| {
@@ -151,7 +160,7 @@ const OTHER: &[(&str, Act)] = &[
     ("other-disk-confirm", |scene| {
         measure(scene)?;
         scene.model(|model, cx| model.find_cargo_targets(Vec::new(), cx))?;
-        scene.model(|model, cx| model.find_large_files(Vec::new(), 0, cx))?;
+        scene.model(|model, cx| model.find_large_files(Vec::new(), files(false), cx))?;
         scene.select("cargo-targets", 0..1)?;
         scene.select("xcode-ios-device-support", 2..3)?;
         scene.select("large-files", 1..2)?;
@@ -167,7 +176,18 @@ const OTHER: &[(&str, Act)] = &[
     ("other-disk-refused", |scene| {
         scene.show(Destination::Page(Page::DiskSpace))?;
         let library = Path::new(HOME).join("Library");
-        scene.model(|model, cx| model.find_large_files(vec![library], 0, cx))
+        scene.model(|model, cx| model.find_large_files(vec![library], files(false), cx))
+    }),
+    ("other-disk-app-files", |scene| {
+        scene.show(Destination::Page(Page::DiskSpace))?;
+        scene.model(|model, cx| model.find_large_files(Vec::new(), files(true), cx))?;
+        scene.reveal("app-files")
+    }),
+    ("other-disk-short-search", |scene| {
+        scene.mac.shorten_searches();
+        scene.mac.close_folders();
+        scene.show(Destination::Page(Page::DiskSpace))?;
+        scene.model(|model, cx| model.find_large_files(Vec::new(), files(false), cx))
     }),
     ("other-disk-command", |scene| {
         measure(scene)?;
@@ -248,6 +268,11 @@ const OTHER: &[(&str, Act)] = &[
     }),
     ("small-startup", |scene| {
         scene.show_large(Page::StartupItems)
+    }),
+    ("small-history-interrupted", |scene| {
+        scene.mac.interrupt_task();
+        scene.show_large(Page::History)?;
+        scene.press("cmd-r tab space")
     }),
     ("small-history", |scene| scene.show_large(Page::History)),
     ("small-symptoms", |scene| scene.show_large(Page::Symptoms)),

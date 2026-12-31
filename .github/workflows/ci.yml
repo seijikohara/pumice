@@ -37,6 +37,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # The Mac of the workflow is temporary, so the tests can use its Trash and
+      # change its settings.
+      - name: Test with the real Trash and the real settings
+        run: cargo test --workspace --locked -- --ignored
       - name: Check the documentation
         env:
           RUSTDOCFLAGS: -D warnings

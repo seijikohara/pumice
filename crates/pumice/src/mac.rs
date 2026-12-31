@@ -9,8 +9,8 @@ use pumice_core::{
     Control, Entry, Error, Location, Overview, Readings, SettingId, StartupItem, TaskId, Value,
 };
 use pumice_macos::{
-    AppReport, DamagedPreferences, Engine, Item, LocationReport, Machine, SettingState,
-    StartupReport, TrashReport,
+    AppReport, DamagedPreferences, Engine, FileQuery, FileSearch, Item, LocationReport, Machine,
+    SettingState, StartupReport, TrashReport,
 };
 
 /// The functions of the Mac. All of them block, except for the sound.
@@ -46,9 +46,9 @@ pub trait Mac: Send + Sync + 'static {
     fn find_large_files(
         &self,
         folders: &[PathBuf],
-        min_size: u64,
+        query: FileQuery,
         control: &Control,
-    ) -> Result<LocationReport, Error>;
+    ) -> Result<FileSearch, Error>;
     fn trash(&self, items: &[Item]) -> Result<TrashReport, Error>;
     fn clean(
         &self,
@@ -115,13 +115,13 @@ impl Mac for Engine {
     fn find_large_files(
         &self,
         folders: &[PathBuf],
-        min_size: u64,
+        query: FileQuery,
         control: &Control,
-    ) -> Result<LocationReport, Error> {
+    ) -> Result<FileSearch, Error> {
         if folders.is_empty() {
-            self.find_large_files(min_size, control)
+            self.find_large_files(query, control)
         } else {
-            self.find_large_files_in(folders, min_size, control)
+            self.find_large_files_in(folders, query, control)
         }
     }
 

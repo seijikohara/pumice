@@ -70,6 +70,8 @@ pub struct DiskPage {
     positions: HashMap<&'static str, usize>,
     /// The smallest file that a search finds, in bytes.
     min_size: u64,
+    /// Whether a search also shows the large files of apps and tools.
+    includes_apps: bool,
     /// Whether the last drawing had no space for all columns.
     is_narrow: bool,
     scroll: ScrollHandle,
@@ -97,6 +99,7 @@ impl DiskPage {
             limits: HashMap::new(),
             positions: HashMap::new(),
             min_size: search::MIN_SIZES[1],
+            includes_apps: false,
             is_narrow: false,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),

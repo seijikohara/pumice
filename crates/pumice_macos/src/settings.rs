@@ -181,6 +181,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn a_test_leaves_no_file() {
         for host in [Host::Any, Host::Current] {
             let setting = TestSetting::new("io.github.seijikohara.pumice.tests.files", host);
@@ -194,6 +195,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn a_value_returns_to_the_state_before() {
         for host in [Host::Any, Host::Current] {
             let setting = TestSetting::new("io.github.seijikohara.pumice.tests.return", host);
@@ -213,6 +215,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn a_structured_value_survives() {
         let setting = TestSetting::new("io.github.seijikohara.pumice.tests.structure", Host::Any);
         let list = plist::Value::Array(vec!["a".into(), 2.into()]);
@@ -222,6 +225,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "the test reads the real settings"]
     fn all_settings_are_readable() {
         let states = read_all().unwrap();
         assert_eq!(states.len(), SETTINGS.len());
@@ -236,6 +240,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "the test changes the real settings"]
     fn no_profile_controls_the_test_domain() {
         let setting = TestSetting::new("io.github.seijikohara.pumice.tests.profile", Host::Any);
         assert!(!is_managed(&setting));

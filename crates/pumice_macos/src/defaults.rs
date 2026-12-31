@@ -29,6 +29,7 @@ mod tests {
     const WRITE_DELAY: Duration = Duration::from_secs(1);
 
     #[test]
+    #[ignore = "the test changes the real user defaults"]
     fn reads_what_was_written() {
         // The tests have no bundle, so their file has the name of the program.
         const KEY: &str = "PumiceTest";

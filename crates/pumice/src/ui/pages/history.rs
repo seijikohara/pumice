@@ -12,7 +12,7 @@ use gpui_kit::{
     px, relative,
 };
 use pumice_core::{
-    Action, AgentStatus, Entry, Level, Outcome, Overview, Place, TrashedItem, format_size,
+    Action, AgentStatus, Entry, Level, Outcome, Overview, Place, TrashedItem, format_size, location,
 };
 
 use super::settings::values;
@@ -31,7 +31,7 @@ use crate::{
 
 const LIST_WIDTH: f32 = 920.;
 const TIME_WIDTH: f32 = 176.;
-const RESULT_WIDTH: f32 = 72.;
+const RESULT_WIDTH: f32 = 84.;
 const UNDO_WIDTH: f32 = 72.;
 /// The highest output without a scroll bar.
 const OUTPUT_HEIGHT: f32 = 240.;
@@ -144,6 +144,41 @@ fn way_back(entry: &Entry) -> String {
     }
 }
 
+/// Returns the result of an operation in one word, and its importance.
+fn result(entry: &Entry) -> (&'static str, Option<Level>) {
+    match entry.outcome {
+        Outcome::Running => ("Running", None),
+        Outcome::Unknown => ("Unknown", Some(Level::Attention)),
+        Outcome::Done => ("Done", Some(Level::Good)),
+        Outcome::Failed { .. } => ("Failed", Some(Level::Problem)),
+        Outcome::Undone => ("Undone", None),
+    }
+}
+
+/// Explains how the user finds out what an interrupted operation changed.
+fn check(entry: &Entry) -> Option<String> {
+    if entry.outcome != Outcome::Unknown {
+        return None;
+    }
+    match &entry.action {
+        Action::Task { id } => Some(id.task().check.to_owned()),
+        Action::Clean { location: id } => {
+            let title = location(id).map_or(id.as_str(), |location| location.title);
+            Some(format!(
+                "Measure the disk on the page Disk space. If {title} still has the old size, clean it again."
+            ))
+        }
+        Action::Setting { id, .. } => Some(format!(
+            "Look at the value of \u{201c}{}\u{201d} on the page Hidden settings.",
+            id.setting().title
+        )),
+        Action::Agent { label, .. } => Some(format!(
+            "Look at the state of {label} on the page Startup items."
+        )),
+        Action::Trash { .. } => None,
+    }
+}
+
 /// Returns the place of an item in a few words.
 fn place(item: &TrashedItem) -> &'static str {
     match item.place {
@@ -229,13 +264,8 @@ impl HistoryPage {
         let is_open = self.open.contains(&id);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let (result, color) = match entry.outcome {
-            Outcome::Running => ("Running", muted),
-            Outcome::Unknown => ("Unknown", level_color(Level::Attention, cx)),
-            Outcome::Done => ("Done", level_color(Level::Good, cx)),
-            Outcome::Failed { .. } => ("Failed", level_color(Level::Problem, cx)),
-            Outcome::Undone => ("Undone", muted),
-        };
+        let (result, level) = result(entry);
+        let color = level.map_or(muted, |level| level_color(level, cx));
         // The details contain the summary, too.
         let summary = summary(entry).filter(|_| !self.is_narrow);
         let title_share = if summary.is_some() { 0.6 } else { 1. };
@@ -376,6 +406,20 @@ impl HistoryPage {
     }
 }
 
+/// Explains why the history contains no result. The app can have ended before the
+/// operation, or it could not write the result of a complete operation.
+fn unknown_result(action: &Action) -> &'static str {
+    match action {
+        Action::Trash { .. } => "Pumice did not find each item after the move.",
+        Action::Task { .. } | Action::Clean { .. } => {
+            "Pumice did not record the result. The command can be complete, also if Pumice ended before it."
+        }
+        Action::Setting { .. } | Action::Agent { .. } => {
+            "Pumice did not record the result. The change can be complete."
+        }
+    }
+}
+
 /// Shows the way back, the items, the commands, and the output.
 fn details(entry: &Entry, items: Option<AnyElement>, cx: &App) -> impl IntoElement + use<> {
     let mut lines = vec![("To return", SharedString::from(way_back(entry)))];
@@ -383,12 +427,10 @@ fn details(entry: &Entry, items: Option<AnyElement>, cx: &App) -> impl IntoEleme
         lines.insert(0, ("Reason", failure.to_owned().into()));
     }
     if entry.outcome == Outcome::Unknown {
-        let text = if matches!(entry.action, Action::Trash { .. }) {
-            "Pumice ended during the move, and did not find each item later."
-        } else {
-            "Pumice ended before the operation, so it does not know the result."
-        };
-        lines.insert(0, ("Reason", text.into()));
+        lines.insert(0, ("Reason", unknown_result(&entry.action).into()));
+    }
+    if let Some(check) = check(entry) {
+        lines.insert(1, ("To check", check.into()));
     }
     if let Some(summary) = summary(entry) {
         lines.insert(0, ("Change", summary.into()));
@@ -573,6 +615,67 @@ mod tests {
             ..clean
         };
         assert!(way_back(&undone).contains("already"));
+    }
+
+    #[test]
+    fn an_interrupted_operation_has_a_check() {
+        for (action, expected) in [
+            (
+                Action::Task {
+                    id: TaskId::RestartDock,
+                },
+                "Look at the Dock.",
+            ),
+            (
+                Action::Clean {
+                    location: "go-build".into(),
+                },
+                "Go build cache",
+            ),
+            (
+                Action::Setting {
+                    id: SettingId::ScreenshotFormat,
+                    before: None,
+                    after: None,
+                },
+                "Hidden settings",
+            ),
+            (
+                Action::Agent {
+                    label: "com.example.sync".into(),
+                    file: "/Users/mina/Library/LaunchAgents/sync.plist".into(),
+                    before: AgentStatus {
+                        is_enabled: true,
+                        is_loaded: true,
+                    },
+                    is_on: false,
+                },
+                "com.example.sync",
+            ),
+        ] {
+            let done = entry(action);
+            assert_eq!(check(&done), None);
+            let interrupted = Entry {
+                outcome: Outcome::Unknown,
+                ..done
+            };
+            // The operation can also be complete without a record of its result.
+            assert_eq!(result(&interrupted).0, "Unknown");
+            let reason = unknown_result(&interrupted.action);
+            assert!(reason.starts_with("Pumice did not record the result."));
+            assert!(reason.contains("can be complete"), "{reason}");
+            let text = check(&interrupted).unwrap();
+            assert!(text.contains(expected), "{text}");
+        }
+        // Pumice looked for the items itself.
+        let lost = Entry {
+            outcome: Outcome::Unknown,
+            ..entry(Action::Trash {
+                items: vec![item("/a/one", Place::Unknown)],
+            })
+        };
+        assert_eq!(result(&lost).0, "Unknown");
+        assert_eq!(check(&lost), None);
     }
 
     #[test]

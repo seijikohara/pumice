@@ -41,6 +41,9 @@ pub(crate) struct Invocation {
     /// The command as the user would write it in a terminal.
     shown: String,
     search_path: Option<OsString>,
+    /// The task that the command performs. The output of some tasks contains a failure
+    /// that the exit code does not show.
+    task: Option<&'static Task>,
 }
 
 impl Invocation {
@@ -53,6 +56,7 @@ impl Invocation {
                 .collect(),
             shown: display_command(program, arguments),
             search_path: None,
+            task: None,
         }
     }
 
@@ -79,6 +83,7 @@ impl Invocation {
     fn as_administrator(task: &'static Task) -> Self {
         Self {
             shown: task.shown_commands().join(" && "),
+            task: Some(task),
             ..Self::new(OSASCRIPT, &["-e".to_owned(), administrator_script(task)])
         }
     }
@@ -90,7 +95,10 @@ impl Invocation {
         } else {
             task.commands
                 .iter()
-                .map(|command| Self::new(command.program, command.arguments))
+                .map(|command| Self {
+                    task: Some(task),
+                    ..Self::new(command.program, command.arguments)
+                })
                 .collect()
         }
     }
@@ -147,7 +155,10 @@ impl Invocation {
             return Err(Error::Canceled);
         }
         self.check(status, &output)?;
-        Ok(output)
+        match self.task.and_then(|task| task.reported_failure(&output)) {
+            Some(_) => Err(self.failure(output.trim().to_owned())),
+            None => Ok(output),
+        }
     }
 
     /// Runs a command that only reads, and returns its standard output.
@@ -196,10 +207,14 @@ impl Invocation {
             ("", None, signal) => format!("The signal {} ended it", signal.unwrap_or(0)),
             (text, ..) => text.to_owned(),
         };
-        Err(Error::Command {
+        Err(self.failure(message))
+    }
+
+    fn failure(&self, message: String) -> Error {
+        Error::Command {
             command: self.shown.clone(),
             message,
-        })
+        }
     }
 }
 
@@ -321,7 +336,7 @@ fn login_search_path(shell: &OsStr) -> Option<OsString> {
 
 #[cfg(test)]
 mod tests {
-    use pumice_core::TASKS;
+    use pumice_core::{TASKS, TaskId};
 
     use super::*;
 
@@ -352,6 +367,33 @@ mod tests {
             run("/usr/bin/missing", &[]),
             Err(Error::File { .. })
         ));
+    }
+
+    #[test]
+    fn a_failure_of_mdutil_has_the_code_of_a_success() {
+        let run = |id: TaskId, output: &str| {
+            let task = Invocation::for_task(id.task()).remove(0);
+            let echo = Invocation {
+                program: "/bin/echo".into(),
+                arguments: vec![output.to_owned()],
+                ..task
+            };
+            echo.run(&Control::default(), &mut |_| {})
+        };
+        let failure =
+            "/:\n\tError: Index is already changing state.  Please try again in a moment.";
+        for id in [TaskId::RebuildSpotlightIndex, TaskId::ShowSpotlightStatus] {
+            let error = run(id, failure).unwrap_err().to_string();
+            assert!(
+                error.contains("mdutil") && error.contains("try again"),
+                "{error}"
+            );
+            assert!(run(id, "/:\n\tIndexing enabled. ").is_ok());
+            // The user can give a disk each name.
+            assert!(run(id, "/Volumes/Error: disk:\n\tIndexing enabled. ").is_ok());
+        }
+        // The other tools report a failure with their exit code.
+        assert!(run(TaskId::ListPrintJobs, failure).is_ok());
     }
 
     #[test]

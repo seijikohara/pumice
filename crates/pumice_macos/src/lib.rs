@@ -53,7 +53,7 @@ pub use health::Machine;
 pub use instance::show_earlier_instance;
 pub use preferences::DamagedPreferences;
 pub use quit::wait_before_quit;
-pub use scan::{Item, LocationReport, LocationState};
+pub use scan::{FileQuery, FileSearch, Item, LocationReport, LocationState};
 pub use settings::SettingState;
 pub use sound::play_trash_sound;
 pub use startup::StartupReport;

@@ -467,6 +467,10 @@ impl DiskPage {
             .parent()
             .map(format::path)
             .filter(|_| has_folder);
+        let place = match (folder, item.owner()) {
+            (Some(folder), Some(owner)) => Some(format!("Belongs to {owner}, in {folder}")),
+            (folder, _) => folder,
+        };
         let name = if item.location().id == "cargo-targets" {
             item.path()
                 .parent()
@@ -489,6 +493,22 @@ impl DiskPage {
                     .update(cx, |model, cx| model.select_items(&[item], is_on, cx));
             }))
         });
+        // The user can only remove the file in another app, and needs its place.
+        let reveal = item.owner().map(|_| {
+            let file = item.path().to_owned();
+            icon_button(
+                (
+                    SharedString::from(format!("reveal-{}", item.location().id)),
+                    index,
+                ),
+                IconName::FolderOpen,
+                // The row has not enough space for a long path.
+                format!("Show {path} in the Finder"),
+            )
+            .xsmall()
+            .flex_none()
+            .on_click(move |_, _, cx| cx.reveal_path(&file))
+        });
         let muted = cx.theme().muted_foreground;
         h_flex()
             .id((SharedString::from(item.location().id), index))
@@ -502,7 +522,8 @@ impl DiskPage {
                     .min_w_0()
                     .gap_2()
                     .child(div().flex_none().max_w_3_5().truncate().child(name))
-                    .children(folder.map(|folder| caption(folder, cx).min_w_0().truncate())),
+                    .children(place.map(|place| caption(place, cx).min_w_0().truncate()))
+                    .children(reveal),
             )
             .child(
                 columns(
