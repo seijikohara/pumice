@@ -77,7 +77,7 @@ flowchart TD
 | `crates/pumice_macos/examples/check_catalog` | Performs all tasks and changes all hidden settings on a temporary Mac |
 | `crates/pumice/src/mac.rs` | The interface between the window and the Mac. The tests replace the interface. |
 | `crates/pumice/src/model` | The state of the pages |
-| `crates/pumice/src/ui` | Draws the window |
+| `crates/pumice/src/ui` | Draws the window with the components of GPUI Kit |
 | `crates/pumice/src/testing.rs` | An invented Mac for the tests and the images of the documentation |
 | `script/bundle` | Creates and signs the app bundle |
 | `script/third-party-licenses` | Collects the licenses of the dependencies for the app bundle |
