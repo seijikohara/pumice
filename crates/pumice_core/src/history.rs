@@ -364,8 +364,8 @@ impl History {
     ///
     /// # Errors
     ///
-    /// Returns an error if the file is not writable. The operation must not start
-    /// then.
+    /// Returns an error if the file is not writable. An operation with a way back must
+    /// not start then.
     pub fn begin(&self, record: Record) -> Result<Entry, Error> {
         self.change(|contents| {
             let entry = Entry {

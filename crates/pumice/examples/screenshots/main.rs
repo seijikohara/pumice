@@ -268,6 +268,11 @@ const OTHER: &[(&str, Act)] = &[
     ("small-startup", |scene| {
         scene.show_large(Page::StartupItems)
     }),
+    ("small-history-interrupted", |scene| {
+        scene.mac.interrupt_task();
+        scene.show_large(Page::History)?;
+        scene.press("cmd-r tab space")
+    }),
     ("small-history", |scene| scene.show_large(Page::History)),
     ("small-symptoms", |scene| scene.show_large(Page::Symptoms)),
     ("other-about", |scene| {

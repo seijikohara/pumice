@@ -151,7 +151,7 @@ The values come from a release build on December 31, 2026. These conditions appl
 - **Free space:** The free space grows only after you empty the Trash.
 - **Shared files:** Files on APFS can share their data. The free space can then grow less than the size suggests. Pumice shows a warning if the difference is large.
 - **No undo for tasks:** You cannot undo a task or a cleaning command. Pumice says so before you run it.
-- **Interrupted operations:** If you quit Pumice during a task, the history cannot show its result. Pumice waits for the end first, unless you quit a second time.
+- **Interrupted tasks:** If Pumice ends during a task, it cannot know the result. The history then shows **Interrupted**, and explains how to check the effect.
 - **Administrator tasks:** Five tasks need the password of an administrator. After you enter it, Pumice cannot stop the task.
 - **Startup items:** Pumice starts and stops only the launch agents in your own `LaunchAgents` folder. Use the System Settings for all other items.
 - **Large files of apps:** Pumice only shows the large files in your Library folder and in hidden folders. To remove their data, use the app that owns them.

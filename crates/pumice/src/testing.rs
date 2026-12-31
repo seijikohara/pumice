@@ -201,6 +201,24 @@ impl InventedMac {
         self.state().is_search_short = true;
     }
 
+    /// Adds a task whose end no run of the app saw.
+    pub fn interrupt_task(&self) {
+        let id = TaskId::RebuildSpotlightIndex;
+        let entries = &mut self.state().history.entries;
+        let last = entries.iter().map(|entry| entry.id).max();
+        let interrupted = Entry {
+            id: last.unwrap_or_default() + 1,
+            outcome: Outcome::Unknown,
+            ..entry(
+                60,
+                id.task().title,
+                id.task().shown_commands(),
+                Action::Task { id },
+            )
+        };
+        entries.insert(0, interrupted);
+    }
+
     /// Adds a damaged file, and an entry of a later version of the app.
     pub fn damage_history(&self) {
         let mut state = self.state();

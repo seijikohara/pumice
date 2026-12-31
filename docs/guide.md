@@ -25,7 +25,7 @@ If you close the window or quit Pumice during an operation, Pumice waits until t
 Pumice also interrupts a logout, a restart, or a shutdown of the Mac in this time. Start it again after Pumice closes.
 
 To quit immediately, close the window or quit a second time. A running command can then continue without Pumice.
-At the next start, the history shows [the result of the interrupted operation](#undo-an-operation).
+At the next start, the history shows [the interrupted operation](#undo-an-operation), and explains how to check its effect.
 
 ## Check the health of your Mac
 
@@ -402,17 +402,23 @@ The Login Items settings of macOS always show them.
 
 The page **History** lists the operations of Pumice, with the newest at the top.
 Click an entry to see its commands, its output, and the way back.
-Pumice writes each operation to the history before it starts.
+Pumice writes each operation to the history before it starts, and adds the result at the end.
 
 | Result | Meaning |
 | --- | --- |
 | **Running** | The operation is not complete. |
 | **Done** | The operation is complete. |
 | **Failed** | The operation failed, or you stopped it. The details contain the reason. |
-| **Unknown** | Pumice ended before the operation, so it does not know the result. Look at the effect on your Mac. After a move, Pumice did not find each item later. |
+| **Interrupted** | Pumice ended before the operation, so it does not know the result. The line **To check** explains how to find out. |
+| **Unknown** | Pumice did not find each item after a move to the Trash. |
 | **Undone** | You already undid the operation. |
 
 If Pumice ends during a move to the Trash, it looks for the items at the next start. The history then contains the items that moved.
+
+If Pumice cannot write the history, for example on a full disk:
+
+- A task or a command of a tool still runs, because it has no way back. A message says that the history is not complete.
+- A move to the Trash and a change of a setting or an agent do not start. You could not undo them.
 
 To undo an operation, click **Undo**, and confirm it:
 

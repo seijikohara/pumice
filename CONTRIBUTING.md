@@ -68,7 +68,8 @@ These modules contain the most important decisions:
 - **No change to the protection of macOS:** Never use a tool in the [list of excluded commands](docs/maintenance.md#commands-that-pumice-does-not-use).
 - **No direct deletion:** Move an item to the Trash, or run the command of the tool that owns it.
 - **No symbolic links:** Never follow a symbolic link from a measured folder to another folder.
-- **No change without a record:** Write each change to the history before it starts, and its result afterwards. Offer the way back if one exists.
+- **No change without a record:** Write each change to the history before it starts, and its result afterwards. Offer the way back if one exists. Only a task or a cleaning command also runs without a record, because nobody can undo it.
+- **A check for each task:** Explain in `check` how the user finds out whether an interrupted task did its work.
 - **No loss without a question:** Ask before a task or a command deletes data. Name the data in the question.
 - **No commands in the core:** `pumice_core` receives text and values, and starts no command.
 - **No change to the Mac of the developer:** The tests of the window use the invented Mac in `testing.rs`. The other tests follow the [rules for the tests](docs/development.md#what-the-tests-change).

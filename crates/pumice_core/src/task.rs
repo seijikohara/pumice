@@ -89,6 +89,8 @@ pub struct Task {
     pub loses: &'static str,
     /// How the user returns to the state before.
     pub undo: &'static str,
+    /// How the user finds out whether an interrupted task did its work.
+    pub check: &'static str,
     /// The usual time.
     pub duration: &'static str,
     /// The kind of the change.
@@ -127,6 +129,7 @@ pub const TASKS: &[Task] = &[
         changes: "Deletes the Launch Services database. After the restart, macOS searches for apps and creates the database again. If a second copy of an app exists, for example on a connected disk, both copies appear again. Delete the extra copy or eject the disk first.",
         loses: "No files and no apps. Your choices of default apps are in a separate file that stays. Until macOS finishes the new database, files can open slowly or show a generic icon.",
         undo: "Not possible, and not necessary. macOS creates the database again.",
+        check: "Restart the Mac, and look at the menu Open With of a file. If the menu still shows the wrong apps, run the task again.",
         duration: "A few seconds, a restart, and some minutes until the list is complete",
         impact: Impact::Rebuilds,
         afterwards: Afterwards::RestartMac,
@@ -150,6 +153,7 @@ pub const TASKS: &[Task] = &[
         changes: "Deletes the font databases and font caches of your account. macOS creates them from the fonts in the standard font folders when you log in again.",
         loses: "The state in Font Book: disabled fonts become active, your font libraries disappear, and fonts outside the standard folders become inactive. The font files stay.",
         undo: "Not possible. Disable the fonts and add the libraries again in Font Book.",
+        check: "Log in again, and look at the text with the wrong characters. If the characters are still wrong, run the task again.",
         duration: "A few seconds, and a new login",
         impact: Impact::Deletes,
         afterwards: Afterwards::LogOut,
@@ -167,6 +171,7 @@ pub const TASKS: &[Task] = &[
         changes: "Reloads the list of preview extensions, and deletes the stored thumbnails. Quick Look creates each thumbnail again when a window shows the file.",
         loses: "Nothing. Folders with many images show their thumbnails more slowly at the first visit.",
         undo: "Not necessary. Quick Look fills its cache again.",
+        check: "Look at the file with the wrong preview in the Finder. If the preview is still wrong, run the task again.",
         duration: "A few seconds",
         impact: Impact::Rebuilds,
         afterwards: Afterwards::Nothing,
@@ -197,6 +202,7 @@ pub const TASKS: &[Task] = &[
         changes: "Clears the stored addresses. The Mac asks the DNS server again at the next connection.",
         loses: "Nothing. The first connection to each website takes slightly longer. Open connections continue. A browser can keep its own list until you quit it.",
         undo: "Not necessary. The cache fills again.",
+        check: "Open the website that did not load. If the website still does not load, run the task again.",
         duration: "A second",
         impact: Impact::Rebuilds,
         afterwards: Afterwards::Nothing,
@@ -226,6 +232,7 @@ pub const TASKS: &[Task] = &[
         changes: "Nothing. The task only reads.",
         loses: "Nothing.",
         undo: "Not necessary.",
+        check: "The task only reads, so nothing changed. To see the status, run the task again.",
         duration: "A second",
         impact: Impact::ReadsOnly,
         afterwards: Afterwards::Nothing,
@@ -243,6 +250,7 @@ pub const TASKS: &[Task] = &[
         changes: "Deletes the search index of the startup disk. macOS reads all files again and creates a new index in the background.",
         loses: "No files. Until the new index is complete, searches find only a part of the files. The Mac works harder, gets warmer, and uses more of the battery.",
         undo: "Not possible, and not necessary. macOS creates the index again.",
+        check: "Search for a file that Spotlight did not find. If the file is still missing after some hours, run the task again.",
         duration: "A second to start. The new index takes hours, or days on a full disk",
         impact: Impact::Rebuilds,
         afterwards: Afterwards::Nothing,
@@ -272,6 +280,7 @@ pub const TASKS: &[Task] = &[
         changes: "Ends the Finder. macOS starts it again at once. The desktop icons disappear for a moment.",
         loses: "A copy, a move, or a download to a server that the Finder performs at this moment stops. Wait until these operations end.",
         undo: "Not necessary. The Finder opens again.",
+        check: "Open a folder in the Finder. If the Finder does not respond, run the task again.",
         duration: "A few seconds",
         impact: Impact::Restarts,
         afterwards: Afterwards::Nothing,
@@ -292,6 +301,7 @@ pub const TASKS: &[Task] = &[
         changes: "Ends the Dock. macOS starts it again at once. The Dock disappears for a moment.",
         loses: "Nothing. The items in the Dock stay.",
         undo: "Not necessary. The Dock opens again.",
+        check: "Look at the Dock. If the Dock is missing or does not respond, run the task again.",
         duration: "A few seconds",
         impact: Impact::Restarts,
         afterwards: Afterwards::Nothing,
@@ -312,6 +322,7 @@ pub const TASKS: &[Task] = &[
         changes: "Ends both programs. macOS starts them again at once. The icons at the right of the menu bar disappear for a moment.",
         loses: "Nothing.",
         undo: "Not necessary. The icons return.",
+        check: "Look at the icons at the right of the menu bar. If an icon is missing or does not respond, run the task again.",
         duration: "A few seconds",
         impact: Impact::Restarts,
         afterwards: Afterwards::Nothing,
@@ -333,6 +344,7 @@ pub const TASKS: &[Task] = &[
         changes: "Ends coreaudiod. macOS starts it again at once.",
         loses: "All sound stops for a moment. A recording or a call can end, so finish it first. Some apps play sound again only after you restart them.",
         undo: "Not necessary. The audio system starts again.",
+        check: "Play a sound. If you do not hear the sound, run the task again.",
         duration: "A few seconds",
         impact: Impact::Restarts,
         afterwards: Afterwards::Nothing,
@@ -356,6 +368,7 @@ pub const TASKS: &[Task] = &[
         changes: "Nothing. The task only reads.",
         loses: "Nothing.",
         undo: "Not necessary.",
+        check: "The task only reads, so nothing changed. To see the list, run the task again.",
         duration: "A second",
         impact: Impact::ReadsOnly,
         afterwards: Afterwards::Nothing,
@@ -373,6 +386,7 @@ pub const TASKS: &[Task] = &[
         changes: "Cancels the jobs of all users on all printers, and deletes their data. The printers and their settings stay.",
         loses: "Every waiting document. The original files stay, but you must print them again.",
         undo: "Not possible. Print the documents again.",
+        check: "Run the task \"Show the print jobs\". If the list contains a job, cancel all print jobs again.",
         duration: "A second",
         impact: Impact::Deletes,
         afterwards: Afterwards::Nothing,
@@ -393,6 +407,7 @@ pub const TASKS: &[Task] = &[
         changes: "Nothing. The task only reads.",
         loses: "Nothing.",
         undo: "Not necessary.",
+        check: "The task only reads, so nothing changed. To see the list, run the task again.",
         duration: "A second",
         impact: Impact::ReadsOnly,
         afterwards: Afterwards::Nothing,
@@ -410,6 +425,7 @@ pub const TASKS: &[Task] = &[
         changes: "Deletes all local Time Machine snapshots of the startup disk. The backups on your backup disk stay.",
         loses: "You can no longer restore earlier versions and deleted files from this Mac. Only the versions on the backup disk remain.",
         undo: "Not possible. Time Machine creates new snapshots of the present state.",
+        check: "Run the task \"Show the local snapshots\". If the list contains an old snapshot, delete the local snapshots again.",
         duration: "Some seconds for each snapshot",
         impact: Impact::Deletes,
         afterwards: Afterwards::Nothing,
@@ -493,11 +509,19 @@ mod tests {
         for task in TASKS {
             assert!(!task.commands.is_empty(), "{}", task.title);
             assert!(!task.sources.is_empty(), "{}", task.title);
-            for text in [task.purpose, task.changes, task.loses, task.undo] {
+            for text in [
+                task.purpose,
+                task.changes,
+                task.loses,
+                task.undo,
+                task.check,
+            ] {
                 assert!(text.ends_with('.'), "{}: {text}", task.title);
             }
+            assert!(task.check.contains(" again."), "{}", task.title);
             if task.impact == Impact::ReadsOnly {
                 assert!(!task.needs_administrator);
+                assert!(task.check.contains("nothing changed"), "{}", task.title);
                 assert_eq!(task.afterwards, Afterwards::Nothing);
             }
         }

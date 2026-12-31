@@ -6,7 +6,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        Once, OnceLock,
+        OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -53,8 +53,9 @@ pub struct TrashReport {
 pub struct Engine {
     home: PathBuf,
     history: History,
-    /// Completes the entries of an earlier run before the first use of the history.
-    recovery: Once,
+    /// The numbers of the entries that an earlier run did not end. The first use of the
+    /// history completes the entries.
+    interrupted: OnceLock<Vec<u64>>,
     /// The path of `launchctl`. The tests replace it with a script.
     launchctl: String,
     /// The search path of the developer tools. The login shell needs some time to
@@ -91,7 +92,7 @@ impl Engine {
             // The scans refuse each path that contains a symbolic link.
             home: home.canonicalize().map_err(Error::at(home))?,
             history: History::new(data_folder),
-            recovery: Once::new(),
+            interrupted: OnceLock::new(),
             launchctl: LAUNCHCTL.to_owned(),
             search_path: OnceLock::new(),
             running: AtomicUsize::new(0),
@@ -115,8 +116,15 @@ impl Engine {
     ///
     /// Returns an error if the file is not readable.
     pub fn history(&self) -> Result<Overview, Error> {
-        self.recover();
-        self.history.overview()
+        let interrupted = self.recover();
+        let mut overview = self.history.overview()?;
+        // A full disk can prevent that the file contains the interruption.
+        for entry in &mut overview.entries {
+            if entry.is_running() && interrupted.contains(&entry.id) {
+                entry.outcome = Outcome::Unknown;
+            }
+        }
+        Ok(overview)
     }
 
     /// Removes the entries of all complete operations. The original values of the
@@ -132,37 +140,44 @@ impl Engine {
     }
 
     /// Completes the entries whose operations another run of the app started, but did
-    /// not end.
-    fn recover(&self) {
-        self.recovery.call_once(|| {
-            if let Err(error) = self.complete_entries() {
+    /// not end. Returns their numbers.
+    fn recover(&self) -> &[u64] {
+        self.interrupted.get_or_init(|| {
+            let entries = self.history.entries().unwrap_or_else(|error| {
                 log::error!("Cannot complete the history: {error}");
-            }
-        });
+                Vec::new()
+            });
+            let interrupted = entries.into_iter().filter(Entry::is_running);
+            interrupted
+                .map(|entry| {
+                    let id = entry.id;
+                    log::warn!("The app ended during the operation \"{}\"", entry.title);
+                    if let Err(error) = self.complete(entry) {
+                        log::error!("Cannot complete an entry of the history: {error}");
+                    }
+                    id
+                })
+                .collect()
+        })
     }
 
-    fn complete_entries(&self) -> Result<(), Error> {
-        for entry in self.history.entries()? {
-            if !entry.is_running() {
-                continue;
-            }
-            log::warn!("The app ended during the operation \"{}\"", entry.title);
-            if let Action::Trash { mut items } = entry.action {
-                for item in &mut items {
-                    if item.place == Place::Planned {
-                        item.place = trash::locate(&self.home, item);
-                    }
+    fn complete(&self, entry: Entry) -> Result<(), Error> {
+        if let Action::Trash { mut items } = entry.action {
+            for item in &mut items {
+                if item.place == Place::Planned {
+                    item.place = trash::locate(&self.home, item);
                 }
-                self.finish_move(entry.id, items)?;
-            } else {
-                self.history
-                    .edit(entry.id, |entry| entry.outcome = Outcome::Unknown)?;
             }
+            self.finish_move(entry.id, items)?;
+        } else {
+            self.history
+                .edit(entry.id, |entry| entry.outcome = Outcome::Unknown)?;
         }
         Ok(())
     }
 
-    /// Records an operation that starts now. Pumice changes nothing without a record.
+    /// Records an operation that starts now. An operation with a way back must not
+    /// start without its record.
     fn begin(&self, record: Record) -> Result<Entry, Error> {
         self.recover();
         self.history.begin(record)
@@ -199,7 +214,8 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::NotAuthorized`] if the user closes the password window, and
+    /// Returns [`Error::NotAuthorized`] if the user closes the password window,
+    /// [`Error::NotRecorded`] if the task succeeded without a complete record, and
     /// another error if a command fails.
     pub fn run_task(
         &self,
@@ -256,6 +272,9 @@ impl Engine {
         )
     }
 
+    /// Runs commands without a way back. A record would not help the user to undo them,
+    /// so the commands also run if the history is not writable. On a full disk, the
+    /// history has no space until a task frees some.
     fn run_recorded(
         &self,
         runs: Vec<Invocation>,
@@ -267,7 +286,7 @@ impl Engine {
             return Err(Error::Canceled);
         }
         let _running = self.running();
-        let entry = self.begin(record)?;
+        let entry = self.begin(record);
         let mut output = String::new();
         let result = runs.iter().try_for_each(|run| {
             run.run(control, &mut |line| {
@@ -279,10 +298,18 @@ impl Engine {
         });
         if let Err(error @ Error::NotAuthorized) = result {
             // No command started.
-            self.forget(entry.id);
+            if let Ok(entry) = entry {
+                self.forget(entry.id);
+            }
             return Err(error);
         }
-        self.finish(entry.id, output, result)
+        match entry {
+            Ok(entry) => self.finish(entry.id, output, result),
+            Err(error) => {
+                log::error!("The history does not contain an operation: {error}");
+                result.and(Err(not_recorded(error)))
+            }
+        }
     }
 
     /// Removes the entry of an operation that changed nothing.
@@ -1003,22 +1030,6 @@ mod tests {
         assert_eq!(entries(&next)[0].outcome, Outcome::Undone);
     }
 
-    #[test]
-    fn the_next_run_explains_an_interrupted_command() {
-        let (folder, engine) = engine();
-        let record = |action: Action| Record {
-            title: "Test".to_owned(),
-            commands: Vec::new(),
-            action,
-        };
-        let id = TaskId::RestartDock;
-        engine.begin(record(Action::Task { id })).unwrap();
-        // The operations of this run stay as they are.
-        assert_eq!(entries(&engine)[0].outcome, Outcome::Running);
-        let next = Engine::with_home(&engine.home, folder.path().join("data")).unwrap();
-        assert_eq!(entries(&next)[0].outcome, Outcome::Unknown);
-    }
-
     /// Creates an engine whose `launchctl` is a script, and an agent of the user.
     fn engine_with_agent() -> (tempfile::TempDir, Engine, Launchctl, PathBuf) {
         let (folder, mut engine) = engine();
@@ -1104,6 +1115,64 @@ mod tests {
         fs::set_permissions(engine.history.folder(), permissions).unwrap();
         assert!(matches!(result, Err(Error::NotRecorded(_))));
         assert_eq!(entries(&engine)[0].outcome, Outcome::Running);
+    }
+
+    #[test]
+    fn a_task_runs_without_the_history() {
+        let (_folder, engine) = engine();
+        fs::create_dir(engine.history.folder()).unwrap();
+        let result = with_closed_history(&engine, || {
+            engine.run_task(TaskId::ListSnapshots, &Control::default(), &mut |_| {})
+        });
+        assert!(matches!(result, Err(Error::NotRecorded(_))));
+        let record = Record {
+            title: "Test".to_owned(),
+            commands: Vec::new(),
+            action: Action::Clean {
+                location: "test".to_owned(),
+            },
+        };
+        let runs = vec![Invocation::new("/bin/sh", &["-c", "echo one; exit 1"])];
+        let mut lines = Vec::new();
+        let result = with_closed_history(&engine, || {
+            engine.run_recorded(runs, record, &Control::default(), &mut |line| {
+                lines.push(line.to_owned());
+            })
+        });
+        // The failure of the command is more important than the history.
+        assert!(matches!(result, Err(Error::Command { .. })));
+        assert_eq!(lines, ["one"]);
+        assert!(entries(&engine).is_empty());
+    }
+
+    #[test]
+    fn the_next_run_explains_an_interrupted_command() {
+        let (folder, engine) = engine();
+        for location in ["one", "two"] {
+            engine
+                .begin(Record {
+                    title: "Test".to_owned(),
+                    commands: Vec::new(),
+                    action: Action::Clean {
+                        location: location.to_owned(),
+                    },
+                })
+                .unwrap();
+        }
+        let outcomes = |engine: &Engine| {
+            let entries = entries(engine).into_iter();
+            entries.map(|entry| entry.outcome).collect::<Vec<_>>()
+        };
+        // The operations of this run stay as they are.
+        assert_eq!(outcomes(&engine), [Outcome::Running, Outcome::Running]);
+        let restart = || Engine::with_home(&engine.home, folder.path().join("data")).unwrap();
+        let unknown = [Outcome::Unknown, Outcome::Unknown];
+        // A full disk does not hide the interruption.
+        let next = restart();
+        let seen = with_closed_history(&next, || outcomes(&next));
+        assert_eq!(seen, unknown);
+        assert_eq!(outcomes(&next), unknown);
+        assert_eq!(outcomes(&restart()), unknown);
     }
 
     #[test]
