@@ -246,10 +246,13 @@ fn details(state: &SettingState, cx: &Context<SettingsPage>) -> impl IntoElement
         .iter()
         .enumerate()
         .fold(command_list, |list, (index, choice)| {
-            let command = values::command(setting, values::stored(state, choice).as_ref());
+            let lines = [values::command(
+                setting,
+                values::stored(state, choice).as_ref(),
+            )];
             let copy = SharedString::from(format!("copy-{}-{index}", setting.key));
             let name = div().pt_1p5().text_size(BODY).child(choice.label);
-            let command = commands(copy, &[command], cx);
+            let command = commands(copy, &lines, cx);
             list.item(name.into_any_element(), command.into_any_element(), 1)
         });
     v_flex()
