@@ -15,6 +15,10 @@ use crate::{
 /// in the search path.
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
 const KILLALL: &str = "/usr/bin/killall";
+/// The tool that manages the index of Spotlight.
+const MDUTIL: &str = "/usr/bin/mdutil";
+/// The start of a line in which [`MDUTIL`] explains a failure.
+const MDUTIL_ERROR: &str = "Error:";
 
 /// Identifies a task. The history stores the name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -117,6 +121,20 @@ impl Task {
         commands
             .map(|command| format!("{prefix}{}", command.display()))
             .collect()
+    }
+
+    /// Returns the line of the output that explains a failure. The tool `mdutil` ends
+    /// with the code 0 also after a failure, so its exit code is not sufficient.
+    pub fn reported_failure<'a>(&self, output: &'a str) -> Option<&'a str> {
+        if self
+            .commands
+            .iter()
+            .all(|command| command.program != MDUTIL)
+        {
+            return None;
+        }
+        let mut lines = output.lines().map(str::trim);
+        lines.find(|line| line.starts_with(MDUTIL_ERROR))
     }
 }
 
@@ -238,7 +256,7 @@ pub const TASKS: &[Task] = &[
         afterwards: Afterwards::Nothing,
         needs_administrator: false,
         commands: &[FixedCommand {
-            program: "/usr/bin/mdutil",
+            program: MDUTIL,
             arguments: &["-s", "-a"],
         }],
         sources: &[local("man mdutil")],
@@ -258,7 +276,7 @@ pub const TASKS: &[Task] = &[
         // The files of the user are on the data volume. The article reports a Mac
         // on which the root folder alone was not sufficient.
         commands: &[FixedCommand {
-            program: "/usr/bin/mdutil",
+            program: MDUTIL,
             arguments: &["-E", "/", "/System/Volumes/Data"],
         }],
         sources: &[
