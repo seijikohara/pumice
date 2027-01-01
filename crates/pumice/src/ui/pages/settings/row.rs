@@ -54,7 +54,7 @@ impl SettingsPage {
                 .bg(cx.theme().primary)
         });
         let title = div().flex_1().min_w_0().font_medium().child(setting.title);
-        let title = disclosure(setting.key, is_open, setting.title, title, cx)
+        let title = disclosure(setting.key, is_open, setting.title, None, title, cx)
             .w_full()
             .ml_neg_1()
             .min_h_7()

@@ -27,8 +27,8 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            Described, alert, button_note, caption, code_lines, commands, disclosure, empty, facts,
-            reading, scroll_area,
+            alert, button_note, caption, code_lines, commands, disclosure, empty, facts, reading,
+            scroll_area,
         },
     },
 };
@@ -327,12 +327,18 @@ impl HistoryPage {
                     .child(time.clone()),
             );
         let label = format!("{}, {result}, {time}", entry.title);
-        let button = disclosure(("entry", id), is_open, label, title, cx)
-            .flex_1()
-            .min_w_0()
-            .min_h_9()
-            .when_some(summary, Described::accessibility_description)
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
+        let button = disclosure(
+            ("entry", id),
+            is_open,
+            label,
+            summary.map(Into::into),
+            title,
+            cx,
+        )
+        .flex_1()
+        .min_w_0()
+        .min_h_9()
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
         Collapsible::new()
             .open(is_open)
             .border_t_1()

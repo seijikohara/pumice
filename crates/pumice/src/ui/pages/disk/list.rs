@@ -26,8 +26,8 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            Described as _, alert, banner, caption, code_lines, commands, disclosure, heading,
-            icon_button, paragraph, scroll_area,
+            alert, banner, caption, code_lines, commands, disclosure, heading, icon_button,
+            paragraph, scroll_area,
         },
     },
 };
@@ -326,6 +326,7 @@ impl DiskPage {
                     SharedString::from(format!("open-{id}")),
                     is_open,
                     label,
+                    (!description.is_empty()).then(|| description.join(", ").into()),
                     title,
                     cx,
                 )
@@ -333,9 +334,6 @@ impl DiskPage {
                 .min_w_0()
                 .min_h_8()
                 .pr_0()
-                .when(!description.is_empty(), |this| {
-                    this.accessibility_description(description.join(", "))
-                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.open.remove(id) {
                         this.open.insert(id);

@@ -200,8 +200,8 @@ pub fn paragraph(text: impl Into<SharedString>) -> Div {
 }
 
 /// Returns the button that opens and closes the content of a `Collapsible`. The
-/// button shows `content`. VoiceOver reads `label` instead of the content. The caller
-/// adds the click handler.
+/// button shows `content`. VoiceOver reads `label` instead of the content, and then the
+/// state and `details`. The caller adds the click handler.
 ///
 /// An `Accordion` cannot replace a row with a second control, because its whole
 /// header is one button.
@@ -209,14 +209,20 @@ pub fn disclosure(
     id: impl Into<ElementId>,
     is_open: bool,
     label: impl Into<SharedString>,
+    details: Option<SharedString>,
     content: impl IntoElement,
     cx: &App,
 ) -> Button {
-    let icon = if is_open {
-        IconName::ChevronDown
+    // macOS does not get the state of `aria_expanded`.
+    let (icon, state) = if is_open {
+        (IconName::ChevronDown, "Expanded")
     } else {
-        IconName::ChevronRight
+        (IconName::ChevronRight, "Collapsed")
     };
+    let description = details.map_or_else(
+        || SharedString::from(state),
+        |details| format!("{state}, {details}").into(),
+    );
     Button::new(id)
         .ghost()
         .small()
@@ -224,6 +230,7 @@ pub fn disclosure(
         .px_1()
         .aria_expanded(is_open)
         .accessibility_label(label)
+        .accessibility_description(description)
         .child(
             h_flex()
                 .w_full()

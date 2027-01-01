@@ -1100,7 +1100,11 @@ fn voiceover_reads_the_texts_of_the_pages(cx: &mut TestAppContext) {
         ),
         (
             Page::HiddenSettings,
-            &["Finder", "Restart the Finder to see the change"],
+            &[
+                "Finder",
+                "Collapsed",
+                "Restart the Finder to see the change",
+            ],
         ),
         (
             Page::StartupItems,
@@ -1112,7 +1116,7 @@ fn voiceover_reads_the_texts_of_the_pages(cx: &mut TestAppContext) {
                 "~/Library/LaunchAgents/com.example.sketchbook.helper.plist",
             ],
         ),
-        (Page::History, &["History", "From PNG to JPEG"]),
+        (Page::History, &["History", "Collapsed, From PNG to JPEG"]),
     ];
     app.model(|model, cx| {
         model.change_setting(SettingId::ShowHiddenFiles, Some(Value::Boolean(true)), cx);
@@ -1132,7 +1136,7 @@ fn voiceover_reads_the_measured_folders(cx: &mut TestAppContext) {
     app.expect_spoken(&[
         // The rows of the folders and of the items
         "Xcode derived data, 18.7 GB",
-        "Comes back, Items: 4, Last used: 1 day",
+        "Expanded, Comes back, Items: 4, Last used: 1 day",
         "Lantern-hbqzkcwyodtn",
         "Size: 9.4 GB",
     ]);
