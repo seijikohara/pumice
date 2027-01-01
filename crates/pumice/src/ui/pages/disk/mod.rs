@@ -24,6 +24,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
+    text,
 };
 use pumice_core::{Access, LOCATIONS, Location, Recovery, format_size};
 use pumice_macos::Item;
@@ -194,10 +195,10 @@ impl DiskPage {
             .text_size(BODY)
             .text_color(cx.theme().foreground);
         if let Some(count) = moving {
-            return Some(bar.child(Spinner::new().small()).child(format!(
+            return Some(bar.child(Spinner::new().small()).child(text!(format!(
                 "Moving {} to the Trash…",
                 format::count(count, "item")
-            )));
+            ))));
         }
         let size = format_size(total.size);
         let is_scanning = disk.activity().is_some();
@@ -206,7 +207,7 @@ impl DiskPage {
             .flex_1()
             .min_w_0()
             // In the smallest window, the text needs two lines beside the buttons.
-            .child(div().font_medium().child(count))
+            .child(div().font_medium().child(text!(count)))
             .when(total.shares_space(), |this| {
                 let freed = format!("Only {} become free", format_size(total.freed));
                 this.child(caption(freed, cx))

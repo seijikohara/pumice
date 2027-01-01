@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Rems, Render,
-    SharedString, Styled as _, WeakEntity, Window,
+    Action, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    KeyContext, ParentElement as _, Rems, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
     component::{
         ActiveTheme as _, Icon, IndexPath, Sizable as _, WindowExt as _,
         command::{Command, CommandGroup, CommandItem, CommandState},
@@ -12,10 +13,12 @@ use gpui_kit::{
         h_flex,
         kbd::Kbd,
     },
-    div, px, rems,
+    div,
+    prelude::FluentBuilder as _,
+    px, rems,
 };
 
-use super::elements::caption;
+use super::elements::{button_note, caption};
 use crate::{actions::WINDOW_CONTEXT, assets::IconName, theme::BODY};
 
 /// The library measures every row of a palette. A search finds the other rows.
@@ -215,13 +218,31 @@ fn rank(entry: &Entry, query: &str) -> Option<u8> {
     }
 }
 
-fn row(entry: &Entry, window: &Window, cx: &App) -> impl IntoElement + use<> {
-    let binding = match &entry.run {
-        Run::Action(action) => {
-            Kbd::binding_for_action(action.as_ref(), Some(WINDOW_CONTEXT), window)
-        }
-        Run::Call(_) => None,
+/// Returns the keys that perform the command of a row, such as "\u{2318}1".
+fn shortcut(entry: &Entry, window: &Window) -> Option<SharedString> {
+    let Run::Action(action) = &entry.run else {
+        return None;
     };
+    let context = KeyContext::parse(WINDOW_CONTEXT).ok()?;
+    let binding =
+        window.highest_precedence_binding_for_action_in_context(action.as_ref(), context)?;
+    let keys = binding.keystrokes().iter();
+    let keys: Vec<String> = keys.map(|key| Kbd::format(key.inner())).collect();
+    Some(keys.join(" ").into())
+}
+
+/// Returns the name that VoiceOver reads for a row. A row of the library has no
+/// description, so the name contains all texts of the row.
+fn name(entry: &Entry, shortcut: Option<&SharedString>) -> String {
+    let texts = [&entry.label, &entry.detail].into_iter().chain(shortcut);
+    let texts: Vec<&str> = texts
+        .map(SharedString::as_str)
+        .filter(|text| !text.is_empty())
+        .collect();
+    texts.join(", ")
+}
+
+fn row(entry: &Entry, shortcut: Option<SharedString>, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .w_full()
         .min_w_0()
@@ -241,28 +262,34 @@ fn row(entry: &Entry, window: &Window, cx: &App) -> impl IntoElement + use<> {
                 .child(entry.label.clone()),
         )
         .child(
-            caption(entry.detail.clone(), cx)
+            button_note(entry.detail.clone(), cx)
                 .flex_1()
                 .min_w_0()
                 .truncate(),
         )
-        .children(binding)
+        .children(shortcut.map(Kbd::label))
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this: WeakEntity<Self> = cx.weak_entity();
-        let groups = self.groups().into_iter().map(|group| {
+        let groups = self.groups();
+        let titles = groups
+            .iter()
+            .map(|group| self.entries[group[0]].group.as_str());
+        let titles = titles.collect::<Vec<_>>().join(", ");
+        let groups = groups.into_iter().map(|group| {
             let label = self.entries[group[0]].group.clone();
             let items = group.into_iter().map(|index| {
                 let entry = self.entries[index].clone();
+                let shortcut = shortcut(&entry, window);
                 CommandItem::new()
-                    .label(entry.label.clone())
-                    .child(move |window, cx| row(&entry, window, cx))
+                    .label(name(&entry, shortcut.as_ref()))
+                    .child(move |_, cx| row(&entry, shortcut.clone(), cx))
             });
             CommandGroup::new().label(label).items(items)
         });
-        groups
+        let command = groups
             .fold(Command::new(&self.state), Command::group)
             .large()
             .bordered(false)
@@ -286,7 +313,14 @@ impl Render for Palette {
             })
             .on_confirm(move |path, window, cx| {
                 let _ = this.update(cx, |this, cx| this.confirm(path, window, cx));
+            });
+        // The library draws the titles of the groups without a node for VoiceOver.
+        div()
+            .id("palette")
+            .when(!titles.is_empty(), |this| {
+                this.role(Role::Group).aria_label(titles)
             })
+            .child(command)
     }
 }
 
@@ -296,6 +330,13 @@ mod tests {
 
     fn entry(label: &str, detail: &str) -> Entry {
         Entry::call("Group", IconName::Check, label.to_owned(), |_, _| {}).detail(detail.to_owned())
+    }
+
+    #[test]
+    fn a_name_contains_all_texts_of_the_row() {
+        let keys = SharedString::from("\u{2318}K");
+        assert_eq!(name(&entry("Dock size", "Dock"), None), "Dock size, Dock");
+        assert_eq!(name(&entry("Health", ""), Some(&keys)), "Health, \u{2318}K");
     }
 
     #[test]

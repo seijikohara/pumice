@@ -1,12 +1,13 @@
 //! Messages about finished operations.
 
 use gpui_kit::{
-    App, SharedString, Window,
+    App, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window,
     component::{
-        Sizable as _, WindowExt as _,
+        Sizable as _, StyledExt as _, WindowExt as _,
         button::Button,
         notification::{Notification, NotificationType},
     },
+    div, rems, text,
 };
 
 use super::system::System;
@@ -14,12 +15,27 @@ use super::system::System;
 /// The identity of the messages. A new message replaces the previous one.
 struct OperationNotice;
 
+/// Returns a message whose texts VoiceOver reads.
+///
+/// The library draws the title and the message of a `Notification` without nodes for
+/// VoiceOver. The content has the same appearance.
+pub fn notice(title: Option<SharedString>, message: impl Into<SharedString>) -> Notification {
+    let message = message.into();
+    Notification::new().content(move |_, _, _| {
+        let line = || div().text_sm().line_height(rems(1.25));
+        let title = title.clone();
+        div()
+            .children(title.map(|title| line().font_semibold().child(text!(title))))
+            .child(line().child(text!(message.clone())))
+            .into_any_element()
+    })
+}
+
 /// Informs the user about a finished operation.
 pub fn inform(title: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    let notice = Notification::new()
+    let notice = notice(None, title)
         .id::<OperationNotice>()
-        .with_type(NotificationType::Success)
-        .message(title);
+        .with_type(NotificationType::Success);
     window.push_notification(notice, cx);
 }
 
@@ -32,11 +48,9 @@ pub fn warn(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let notice = Notification::new()
+    let notice = notice(Some(title.into()), reason)
         .id::<OperationNotice>()
         .with_type(NotificationType::Error)
-        .title(title)
-        .message(reason)
         .autohide(false);
     let notice = match step {
         Some(step) => notice.action(move |_, _, _| {

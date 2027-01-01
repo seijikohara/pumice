@@ -12,7 +12,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, text,
 };
 use pumice_core::{
     Action, AgentStatus, Entry, Level, Outcome, Overview, Place, TrashedItem, format_size, location,
@@ -27,7 +27,8 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            alert, caption, code, commands, disclosure, empty, facts, reading, scroll_area,
+            alert, button_note, caption, code_lines, commands, disclosure, empty, facts, reading,
+            scroll_area,
         },
     },
 };
@@ -304,7 +305,11 @@ impl HistoryPage {
                             .font_medium()
                             .child(entry.title.clone()),
                     )
-                    .children(summary.map(|text| caption(text, cx).flex_1().min_w_0().truncate())),
+                    .children(
+                        summary
+                            .clone()
+                            .map(|text| button_note(text, cx).flex_1().min_w_0().truncate()),
+                    ),
             )
             .child(
                 div()
@@ -322,11 +327,18 @@ impl HistoryPage {
                     .child(time.clone()),
             );
         let label = format!("{}, {result}, {time}", entry.title);
-        let button = disclosure(("entry", id), is_open, label, title, cx)
-            .flex_1()
-            .min_w_0()
-            .min_h_9()
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
+        let button = disclosure(
+            ("entry", id),
+            is_open,
+            label,
+            summary.map(Into::into),
+            title,
+            cx,
+        )
+        .flex_1()
+        .min_w_0()
+        .min_h_9()
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
         Collapsible::new()
             .open(is_open)
             .border_t_1()
@@ -369,13 +381,14 @@ impl HistoryPage {
                     .outline()
                     .xsmall()
                     .label("Put back")
-                    .accessibility_label(format!("Put {name} back"))
+                    .accessibility_label(format!("Put back {name}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_undo(&entry, Some(index), window, cx);
                     }))
             });
             let place = button.is_none().then(|| caption(place(item), cx));
             h_flex()
+                .id(("item", index))
                 .gap_3()
                 .min_h_7()
                 .child(
@@ -383,13 +396,13 @@ impl HistoryPage {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(format::path(&item.original)),
+                        .child(text!(format::path(&item.original))),
                 )
                 .child(
                     div()
                         .flex_none()
                         .text_color(muted)
-                        .child(format_size(item.size)),
+                        .child(text!(format_size(item.size))),
                 )
                 .child(
                     h_flex()
@@ -471,10 +484,11 @@ fn details(entry: &Entry, items: Option<AnyElement>, cx: &App) -> impl IntoEleme
                 .border_color(theme.border)
                 .text_size(CAPTION)
                 .line_height(relative(1.5))
-                .children(output.lines().map(|line| code(line.to_owned(), cx))),
+                .children(code_lines(output.lines().map(str::to_owned), cx)),
         )
     });
     v_flex()
+        .id(("details", entry.id))
         .pl_6()
         .pt_1()
         .pb_4()

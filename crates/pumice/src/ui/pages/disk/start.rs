@@ -1,7 +1,7 @@
 //! The page before the first measurement.
 
 use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Styled as _,
+    Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
     component::{
         ActiveTheme as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -10,7 +10,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use pumice_core::{Access, LOCATIONS, Location};
 
@@ -30,6 +30,7 @@ impl DiskPage {
         let choice = |location: &'static Location| {
             let id = location.id;
             h_flex()
+                .id((ElementId::from(id), "row"))
                 .h_8()
                 .gap_2()
                 .child(
@@ -52,6 +53,7 @@ impl DiskPage {
                 .iter()
                 .filter(|location| location.access == access);
             v_flex()
+                .id(text)
                 .pt_2()
                 .gap_1()
                 .child(caption(text, cx))
@@ -75,7 +77,7 @@ impl DiskPage {
                         div()
                             .text_size(TITLE)
                             .font_semibold()
-                            .child("What uses the space on this disk?"),
+                            .child(text!("What uses the space on this disk?")),
                     )
                     .child(paragraph(
                         "Pumice reads the sizes of the caches, the build folders, and the logs that macOS and your tools can create again. The measurement only reads. Nothing moves until you select it.",
@@ -101,7 +103,7 @@ impl DiskPage {
                         h_flex()
                             .gap_2()
                             .child(quiet_icon(IconName::Lock, cx))
-                            .child(div().font_semibold().child("Include protected folders")),
+                            .child(div().font_semibold().child(text!("Include protected folders"))),
                     )
                     .children(groups),
             )

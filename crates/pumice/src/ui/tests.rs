@@ -157,6 +157,22 @@ impl<'a> TestApp<'a> {
             .collect()
     }
 
+    /// Checks that VoiceOver reads texts as a name, a value, or a description.
+    fn expect_spoken(&mut self, texts: &[&str]) {
+        let tree = self.accessibility_tree();
+        let nodes = tree["nodes"].as_object().unwrap().values();
+        let spoken: Vec<&str> = nodes
+            .flat_map(|node| ["label", "value", "description"].map(|key| &node["aria"][key]))
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        for text in texts {
+            assert!(
+                spoken.contains(text),
+                "VoiceOver does not read {text:?}: {spoken:#?}"
+            );
+        }
+    }
+
     /// Returns the role of the element with the focus, as VoiceOver reads it.
     fn focused_role(&mut self) -> Option<String> {
         let tree = self.accessibility_tree();
@@ -545,7 +561,7 @@ fn the_settings_apply_at_once(cx: &mut TestAppContext) {
     assert_eq!(percent(&mut app), ["93%"]);
     app.click("reset-text");
     assert_eq!(percent(&mut app), ["100%"]);
-    app.click("check");
+    app.click("trash-sound");
     assert!(!values(&mut app).plays_trash_sound);
 }
 
@@ -1057,4 +1073,124 @@ fn a_request_of_macos_closes_the_window(cx: &mut TestAppContext) {
 #[test]
 fn macos_asks_the_app_before_the_end() {
     assert!(pumice_macos::wait_before_quit(|| false, || {}));
+}
+
+#[gpui_kit::test]
+fn voiceover_reads_the_texts_of_the_pages(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    let pages: [(Page, &[&str]); 5] = [
+        (
+            Page::Health,
+            &[
+                "2 checks need your attention",
+                "Attention",
+                "18.3 GB available",
+                "Model",
+                "MacBook Pro",
+                "Apple M4 Pro",
+            ],
+        ),
+        (
+            Page::DiskSpace,
+            &[
+                "What uses the space on this disk?",
+                "Include protected folders",
+                "Build folders of Cargo",
+            ],
+        ),
+        (
+            Page::HiddenSettings,
+            &[
+                "Finder",
+                "Collapsed",
+                "Restart the Finder to see the change",
+            ],
+        ),
+        (
+            Page::StartupItems,
+            &[
+                "Name and program",
+                "/Applications/Harbor.app, Signed by: Harbor Labs GmbH, Starts: At login",
+                "SketchbookHelper",
+                "/Applications/Sketchbook.app/Contents/MacOS/SketchbookHelper does not exist.",
+                "~/Library/LaunchAgents/com.example.sketchbook.helper.plist",
+            ],
+        ),
+        (Page::History, &["History", "Collapsed, From PNG to JPEG"]),
+    ];
+    app.model(|model, cx| {
+        model.change_setting(SettingId::ShowHiddenFiles, Some(Value::Boolean(true)), cx);
+    });
+    for (page, texts) in pages {
+        app.show(Destination::Page(page));
+        app.expect_spoken(texts);
+    }
+}
+
+#[gpui_kit::test]
+fn voiceover_reads_the_measured_folders(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Page(Page::DiskSpace));
+    app.click("measure");
+    app.click("open-xcode-derived-data");
+    app.expect_spoken(&[
+        // The rows of the folders and of the items
+        "Xcode derived data, 18.7 GB",
+        "Expanded, Comes back, Items: 4, Last used: 1 day",
+        "Lantern-hbqzkcwyodtn",
+        "Size: 9.4 GB",
+    ]);
+    // Each button names its folder.
+    app.expect_spoken(&["Measure Trash"]);
+    app.click("select-xcode-derived-data");
+    app.expect_spoken(&["4 items selected"]);
+    app.click("move-to-trash");
+    app.expect_spoken(&["Returns", "Space"]);
+}
+
+#[gpui_kit::test]
+fn voiceover_reads_a_task_and_its_output(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.show(Destination::Symptom("spotlight"));
+    app.expect_spoken(&[
+        "Spotlight does not find a file",
+        "Step 1: Show the Spotlight status, Only reads, Expanded",
+        "Step 2: Rebuild the Spotlight index, Deletes data that macOS creates again, Collapsed",
+        "You lose",
+        "Nothing.",
+        "/usr/bin/mdutil -s -a",
+        "man mdutil",
+    ]);
+    app.show(Destination::Task(TaskId::ListSnapshots));
+    app.click("run");
+    app.expect_spoken(&[
+        "Output of the command",
+        "com.apple.TimeMachine.2026-12-31-101511.local",
+    ]);
+}
+
+#[gpui_kit::test]
+fn voiceover_reads_the_dialogs_and_the_messages(cx: &mut TestAppContext) {
+    let mut app = TestApp::new(cx);
+    app.press("cmd-,");
+    app.expect_spoken(&[
+        "The keys are \u{2318}+, \u{2318}\u{2212}, and \u{2318}0.",
+        "Pumice plays the sound of the Finder.",
+    ]);
+    app.press("escape");
+    app.wait_for_dialog();
+    app.press("cmd-k");
+    app.expect_spoken(&[
+        "Pages, Commands, Symptoms, Tasks, Hidden settings",
+        "Health, \u{2318}1",
+    ]);
+    app.press("escape");
+    app.wait_for_dialog();
+    app.show(Destination::Page(Page::StartupItems));
+    app.press("down");
+    app.press("space");
+    app.expect_spoken(&[
+        "Pumice cannot change this item",
+        "macOS controls the login items. You can remove them in the Login Items settings.",
+    ]);
 }

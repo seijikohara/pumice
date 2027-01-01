@@ -5668,6 +5668,7 @@ dependencies = [
  "plist",
  "pumice_core",
  "raw-window-handle",
+ "rustix",
  "serde_json",
  "tempfile",
 ]
