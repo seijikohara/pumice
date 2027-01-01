@@ -1154,7 +1154,8 @@ fn voiceover_reads_a_task_and_its_output(cx: &mut TestAppContext) {
     app.show(Destination::Symptom("spotlight"));
     app.expect_spoken(&[
         "Spotlight does not find a file",
-        "Step 1: Show the Spotlight status, Only reads",
+        "Step 1: Show the Spotlight status, Only reads, Expanded",
+        "Step 2: Rebuild the Spotlight index, Deletes data that macOS creates again, Collapsed",
         "You lose",
         "Nothing.",
         "/usr/bin/mdutil -s -a",

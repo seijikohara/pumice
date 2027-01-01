@@ -22,7 +22,7 @@ use crate::{
     model::{Destination, Health, Model, Page},
     theme::{BODY, TITLE, level_color, text_width},
     ui::{
-        elements::{caption, empty, paragraph, properties, reading, scroll_area},
+        elements::{caption, empty, open_state, paragraph, properties, reading, scroll_area},
         system::System,
     },
 };
@@ -220,10 +220,12 @@ impl HealthPage {
                         .child(check.value.clone()),
                 );
             let is_open = self.open.contains(&check.subject);
+            // The item has no description for VoiceOver, so the name ends with the state.
+            let label = format!("{}: {}, {}", check.title, check.value, open_state(is_open));
             list.item(|item| {
                 item.open(is_open)
                     .title(title)
-                    .accessibility_label(format!("{}: {}", check.title, check.value))
+                    .accessibility_label(label)
                     .text_size(BODY)
                     .content_style(StyleRefinement::default().pl_9().pb_3())
                     .child(paragraph(check.reason.clone()))

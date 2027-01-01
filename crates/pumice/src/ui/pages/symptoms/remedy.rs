@@ -28,8 +28,8 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            administrator_note, alert, badge, caption, code_lines, commands, facts, paragraph,
-            sources,
+            administrator_note, alert, badge, caption, code_lines, commands, facts, open_state,
+            paragraph, sources,
         },
     },
 };
@@ -76,6 +76,8 @@ impl SymptomsPage {
             if self.shows_impacts() {
                 label = format!("{label}, {}", impact_label(impact));
             }
+            // The item has no description for VoiceOver, so the name ends with the state.
+            label = format!("{label}, {}", open_state(is_open));
             steps.item(|item| {
                 item.open(is_open)
                     .title(title)

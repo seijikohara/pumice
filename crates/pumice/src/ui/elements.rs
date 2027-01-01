@@ -199,6 +199,12 @@ pub fn paragraph(text: impl Into<SharedString>) -> Div {
         .child(readable(text))
 }
 
+/// Returns the text that says whether a row is open. macOS does not get the state of
+/// `aria_expanded`.
+pub fn open_state(is_open: bool) -> &'static str {
+    if is_open { "Expanded" } else { "Collapsed" }
+}
+
 /// Returns the button that opens and closes the content of a `Collapsible`. The
 /// button shows `content`. VoiceOver reads `label` instead of the content, and then the
 /// state and `details`. The caller adds the click handler.
@@ -213,12 +219,12 @@ pub fn disclosure(
     content: impl IntoElement,
     cx: &App,
 ) -> Button {
-    // macOS does not get the state of `aria_expanded`.
-    let (icon, state) = if is_open {
-        (IconName::ChevronDown, "Expanded")
+    let icon = if is_open {
+        IconName::ChevronDown
     } else {
-        (IconName::ChevronRight, "Collapsed")
+        IconName::ChevronRight
     };
+    let state = open_state(is_open);
     let description = details.map_or_else(
         || SharedString::from(state),
         |details| format!("{state}, {details}").into(),
