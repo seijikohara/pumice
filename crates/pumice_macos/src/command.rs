@@ -149,7 +149,15 @@ impl Invocation {
             let timeout = ended.map_or(POLL_INTERVAL, |(_, deadline)| {
                 POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()))
             });
-            let mut lines = outputs.read(timeout).map_err(Error::at(&self.program))?;
+            let mut lines = match outputs.read(timeout) {
+                Ok(lines) => lines,
+                Err(error) => {
+                    // Without a reader, the command can wait forever to write its output.
+                    drop(outputs);
+                    end_group(&mut child);
+                    return Err(Error::at(&self.program)(error));
+                }
+            };
             let is_over = ended.is_some_and(|(_, deadline)| Instant::now() >= deadline);
             if is_over {
                 lines.extend(outputs.take_rest());
