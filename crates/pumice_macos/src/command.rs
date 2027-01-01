@@ -3,16 +3,25 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
-    io::{BufRead as _, BufReader, Read},
-    os::unix::process::{CommandExt as _, ExitStatusExt as _},
+    fs::File,
+    io::{self, Read as _},
+    mem,
+    os::{
+        fd::OwnedFd,
+        unix::process::{CommandExt as _, ExitStatusExt as _},
+    },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
 use pumice_core::{Control, Error, FixedCommand, Task, display_command};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::retry_on_intr,
+};
 
 const OSASCRIPT: &str = "/usr/bin/osascript";
 /// The number that AppleScript reports if the user closes the password window.
@@ -23,6 +32,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const END_TIMEOUT: Duration = Duration::from_secs(3);
 /// The time that a helper can keep the output open after the command ended.
 const OUTPUT_TIMEOUT: Duration = Duration::from_secs(2);
+/// The number of bytes that one reading accepts. A pipe of macOS contains no more.
+const PART_LENGTH: usize = 64 * 1024;
 
 /// The search path if the login shell reports none.
 const DEFAULT_SEARCH_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
@@ -44,6 +55,8 @@ pub(crate) struct Invocation {
     /// The task that the command performs. The output of some tasks contains a failure
     /// that the exit code does not show.
     task: Option<&'static Task>,
+    /// The time that a helper can keep the output open after the command ended.
+    output_timeout: Duration,
 }
 
 impl Invocation {
@@ -57,6 +70,7 @@ impl Invocation {
             shown: display_command(program, arguments),
             search_path: None,
             task: None,
+            output_timeout: OUTPUT_TIMEOUT,
         }
     }
 
@@ -116,34 +130,45 @@ impl Invocation {
         }
         log::info!("{}", self.shown);
         let mut child = self.command().spawn().map_err(Error::at(&self.program))?;
-        let (sender, lines) = mpsc::channel();
-        read_lines(child.stdout.take().expect("piped"), sender.clone());
-        read_lines(child.stderr.take().expect("piped"), sender);
+        let mut outputs = Outputs::new([
+            child.stdout.take().expect("piped").into(),
+            child.stderr.take().expect("piped").into(),
+        ]);
         let mut output = String::new();
+        // The status of the command, and the time at which the waiting for helpers ends.
         let mut ended: Option<(ExitStatus, Instant)> = None;
-        loop {
-            match lines.recv_timeout(POLL_INTERVAL) {
-                Ok(line) => {
-                    on_line(&line);
-                    output.push_str(&line);
-                    output.push('\n');
+        while outputs.are_open() {
+            // The check comes before the reading. After the end of the command, one reading
+            // therefore returns its complete rest, even if the time is over.
+            if ended.is_none() {
+                ended = child
+                    .try_wait()
+                    .map_err(Error::at(&self.program))?
+                    .map(|status| (status, Instant::now() + self.output_timeout));
+            }
+            let timeout = ended.map_or(POLL_INTERVAL, |(_, deadline)| {
+                POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()))
+            });
+            let mut lines = outputs.read(timeout).map_err(Error::at(&self.program))?;
+            let is_over = ended.is_some_and(|(_, deadline)| Instant::now() >= deadline);
+            if is_over {
+                lines.extend(outputs.take_rest());
+            }
+            for line in lines {
+                on_line(&line);
+                output.push_str(&line);
+                output.push('\n');
+                if control.is_canceled() {
+                    break;
                 }
-                Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => {}
             }
             if control.is_canceled() {
+                drop(outputs);
                 end_group(&mut child);
                 return Err(Error::Canceled);
             }
-            match ended {
-                Some((_, time)) if time.elapsed() > OUTPUT_TIMEOUT => break,
-                Some(_) => {}
-                None => {
-                    ended = child
-                        .try_wait()
-                        .map_err(Error::at(&self.program))?
-                        .map(|status| (status, Instant::now()));
-                }
+            if is_over {
+                break;
             }
         }
         let status = match ended {
@@ -236,29 +261,114 @@ fn script_text(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', r"\\").replace('"', "\\\""))
 }
 
-/// Sends each line to the channel. A carriage return also ends a line, because
-/// tools use it for their progress.
-fn read_lines(source: impl Read + Send + 'static, sender: mpsc::Sender<String>) {
-    thread::spawn(move || {
-        let mut source = BufReader::new(source);
-        let mut line = Vec::new();
-        while let Ok(count) = source.read_until(b'\n', &mut line) {
-            if count == 0 {
-                break;
+/// An output of a command.
+struct Source {
+    pipe: OwnedFd,
+    /// The start of a line that has no end yet.
+    line: Vec<u8>,
+    is_open: bool,
+}
+
+impl Source {
+    /// Adds a part of the output, and returns the lines that it completes.
+    fn add(&mut self, part: &[u8]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for piece in part.split_inclusive(|byte| *byte == b'\n') {
+            self.line.extend_from_slice(piece);
+            if piece.ends_with(b"\n") {
+                lines.extend(self.take_line());
             }
-            let text = String::from_utf8_lossy(&line);
-            for part in text.trim_end_matches(['\n', '\r']).split('\r') {
-                if sender.send(part.to_owned()).is_err() {
-                    return;
-                }
-            }
-            line.clear();
         }
-    });
+        lines
+    }
+
+    /// Returns the collected bytes as text. A carriage return also ends a line, because
+    /// tools use it for their progress.
+    fn take_line(&mut self) -> Vec<String> {
+        let line = mem::take(&mut self.line);
+        if line.is_empty() {
+            return Vec::new();
+        }
+        String::from_utf8_lossy(&line)
+            .trim_end_matches(['\n', '\r'])
+            .split('\r')
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// The outputs of a command that have no end yet. A helper in the background can keep
+/// them open for any time.
+struct Outputs {
+    sources: Vec<Source>,
+    buffer: Vec<u8>,
+}
+
+impl Outputs {
+    fn new(pipes: impl IntoIterator<Item = OwnedFd>) -> Self {
+        let sources = pipes.into_iter().map(|pipe| Source {
+            pipe,
+            line: Vec::new(),
+            is_open: true,
+        });
+        Self {
+            sources: sources.collect(),
+            buffer: vec![0; PART_LENGTH],
+        }
+    }
+
+    fn are_open(&self) -> bool {
+        !self.sources.is_empty()
+    }
+
+    /// Waits for a part or for the end of an output, and reads everything that the outputs
+    /// contain. Returns the lines that are complete.
+    fn read(&mut self, timeout: Duration) -> io::Result<Vec<String>> {
+        let timeout = Timespec::try_from(timeout).map_err(io::Error::other)?;
+        let sources = self.sources.iter();
+        let mut states: Vec<_> = sources
+            .map(|source| PollFd::new(&source.pipe, PollFlags::IN))
+            .collect();
+        retry_on_intr(|| poll(&mut states, Some(&timeout)))?;
+        let states: Vec<_> = states.iter().map(PollFd::revents).collect();
+        let mut lines = Vec::new();
+        for (source, state) in self.sources.iter_mut().zip(states) {
+            if state.is_empty() {
+                continue;
+            }
+            match retry_on_intr(|| rustix::io::read(&source.pipe, &mut self.buffer[..]))? {
+                0 => {
+                    source.is_open = false;
+                    lines.extend(source.take_line());
+                }
+                length => lines.extend(source.add(&self.buffer[..length])),
+            }
+        }
+        self.sources.retain(|source| source.is_open);
+        Ok(lines)
+    }
+
+    /// Returns the last lines of the open outputs, although the lines have no end.
+    fn take_rest(&mut self) -> Vec<String> {
+        self.sources
+            .iter_mut()
+            .flat_map(Source::take_line)
+            .collect()
+    }
+}
+
+impl Drop for Outputs {
+    /// Reads the rest in the background, although nobody needs it. A process would end with
+    /// an error if it writes to a closed pipe, and it would wait if the pipe is full.
+    fn drop(&mut self) {
+        for source in self.sources.drain(..) {
+            thread::spawn(move || io::copy(&mut File::from(source.pipe), &mut io::sink()));
+        }
+    }
 }
 
 /// Waits for the end of a command. A cancellation ends the command.
-fn wait(child: &mut Child, control: &Control) -> std::io::Result<ExitStatus> {
+fn wait(child: &mut Child, control: &Control) -> io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
@@ -271,6 +381,9 @@ fn wait(child: &mut Child, control: &Control) -> std::io::Result<ExitStatus> {
 }
 
 /// Ends a command and the helpers that it started.
+///
+/// The processes can print until their end, and a full pipe would stop them. The caller
+/// therefore drops the [`Outputs`] first.
 fn end_group(child: &mut Child) {
     let group = format!("-{}", child.id());
     let send = |signal: &str| {
@@ -336,6 +449,8 @@ fn login_search_path(shell: &OsStr) -> Option<OsString> {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, io::Write as _, net::Shutdown, os::unix::net::UnixStream};
+
     use pumice_core::{TASKS, TaskId};
 
     use super::*;
@@ -352,6 +467,78 @@ mod tests {
             .unwrap();
         assert_eq!(lines, ["one", "a", "b", "two"]);
         assert_eq!(output, "one\na\nb\ntwo\n");
+    }
+
+    #[test]
+    fn a_slow_receiver_gets_all_lines() {
+        let mut lines = Vec::new();
+        let output = Invocation::new("/bin/sh", &["-c", "echo one; echo two; echo three"])
+            .run(&Control::default(), &mut |line| {
+                // The command ends during the first pause. The time for the helpers is
+                // over after the second pause.
+                if lines.len() < 2 {
+                    thread::sleep(OUTPUT_TIMEOUT + POLL_INTERVAL);
+                }
+                lines.push(line.to_owned());
+            })
+            .unwrap();
+        assert_eq!(lines, ["one", "two", "three"]);
+        assert_eq!(output, "one\ntwo\nthree\n");
+    }
+
+    /// A busy Mac can have no time for the app until the command ends. Both pipes then
+    /// contain as much as possible, and a helper hides the end of the outputs.
+    #[test]
+    fn the_output_is_complete_after_the_end_of_the_command() {
+        let folder = tempfile::tempdir().unwrap();
+        let [received, ended] = ["received", "ended"].map(|name| folder.path().join(name));
+        let count = PART_LENGTH / "output\n".len();
+        let script = format!(
+            "cd '{}'; sleep 20 & echo start; \
+             for i in $(seq 1000); do test -e received && break; sleep 0.01; done; \
+             yes output | head -n {count}; yes errors | head -n {count} >&2; touch ended",
+            folder.path().display()
+        );
+        let invocation = Invocation {
+            output_timeout: Duration::ZERO,
+            ..Invocation::new("/bin/sh", &["-c", &script])
+        };
+        let mut lines = Vec::new();
+        let output = invocation
+            .run(&Control::default(), &mut |line| {
+                if lines.is_empty() {
+                    fs::write(&received, "").unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while !ended.exists() && Instant::now() < deadline {
+                        thread::sleep(POLL_INTERVAL);
+                    }
+                    // The command ends shortly after the file appears.
+                    thread::sleep(Duration::from_secs(1));
+                }
+                lines.push(line.to_owned());
+            })
+            .unwrap();
+        let count_of = |text: &str| lines.iter().filter(|line| *line == text).count();
+        assert_eq!(
+            [count_of("start"), count_of("output"), count_of("errors")],
+            [1, count, count]
+        );
+        assert_eq!(lines.len(), 1 + 2 * count);
+        assert_eq!(output.lines().count(), lines.len());
+    }
+
+    #[test]
+    fn a_helper_does_not_hide_a_last_line_without_an_end() {
+        let invocation = Invocation {
+            output_timeout: Duration::ZERO,
+            ..Invocation::new("/bin/sh", &["-c", "sleep 10 & echo one; printf two"])
+        };
+        let mut lines = Vec::new();
+        let output = invocation
+            .run(&Control::default(), &mut |line| lines.push(line.to_owned()))
+            .unwrap();
+        assert_eq!(lines, ["one", "two"]);
+        assert_eq!(output, "one\ntwo\n");
     }
 
     #[test]
@@ -410,6 +597,78 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(2));
         thread::sleep(Duration::from_millis(2500));
         assert!(!mark.exists(), "the helper continued");
+    }
+
+    #[test]
+    fn a_canceled_command_can_print_until_its_end() {
+        let control = Control::default();
+        let folder = tempfile::tempdir().unwrap();
+        let cleaned = folder.path().join("cleaned");
+        // The command prints more than a pipe contains after the signal to end.
+        let script = format!(
+            "trap 'head -c {} /dev/zero; touch \"{}\"; exit' TERM; \
+             echo started; sleep 20 & wait",
+            3 * PART_LENGTH,
+            cleaned.display()
+        );
+        let result = Invocation::new("/bin/sh", &["-c", &script]).run(&control, &mut |_| {
+            control.cancel();
+        });
+        assert!(matches!(result, Err(Error::Canceled)), "{result:?}");
+        assert!(cleaned.exists(), "a full pipe stopped the command");
+    }
+
+    #[test]
+    fn no_line_arrives_after_the_cancellation() {
+        let control = Control::default();
+        let mut lines = Vec::new();
+        let result = Invocation::new("/bin/sh", &["-c", "printf 'one\\ntwo\\n'"]).run(
+            &control,
+            &mut |line| {
+                lines.push(line.to_owned());
+                control.cancel();
+            },
+        );
+        assert!(matches!(result, Err(Error::Canceled)), "{result:?}");
+        assert_eq!(lines, ["one"]);
+    }
+
+    #[test]
+    fn a_process_can_write_after_nobody_needs_its_output() {
+        let (pipe, mut writer) = io::pipe().unwrap();
+        drop(Outputs::new([pipe.into()]));
+        writer.write_all(&vec![0; 3 * PART_LENGTH]).unwrap();
+    }
+
+    #[test]
+    fn a_reading_keeps_the_start_of_a_line() {
+        // A command of another test can inherit a writer and keep it open. The shutdown of a
+        // socket ends the output for all processes, and the end of a pipe would arrive later.
+        let (output, mut output_writer) = UnixStream::pair().unwrap();
+        let (errors, mut errors_writer) = UnixStream::pair().unwrap();
+        let mut outputs = Outputs::new([output.into(), errors.into()]);
+        let mut read = || outputs.read(Duration::ZERO).unwrap();
+        assert!(read().is_empty());
+        // The first part ends inside a character.
+        let (start, end) = "one\ntwo é\n".as_bytes().split_at(9);
+        output_writer.write_all(start).unwrap();
+        errors_writer.write_all(b"reason").unwrap();
+        assert_eq!(read(), ["one"]);
+        output_writer.write_all(end).unwrap();
+        errors_writer.write_all(b" of it\n").unwrap();
+        assert_eq!(read(), ["two é", "reason of it"]);
+        output_writer.write_all(b"10 %\r20 %").unwrap();
+        assert!(read().is_empty());
+        output_writer.write_all(b"\r\n\n").unwrap();
+        assert_eq!(read(), ["10 %", "20 %", ""]);
+        // The end of an output also ends its last line.
+        output_writer.write_all(b"last").unwrap();
+        output_writer.shutdown(Shutdown::Write).unwrap();
+        assert!(read().is_empty());
+        assert_eq!(read(), ["last"]);
+        errors_writer.shutdown(Shutdown::Write).unwrap();
+        assert!(read().is_empty());
+        assert!(!outputs.are_open());
     }
 
     #[test]
