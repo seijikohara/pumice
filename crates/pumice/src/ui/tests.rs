@@ -1136,6 +1136,8 @@ fn voiceover_reads_the_measured_folders(cx: &mut TestAppContext) {
         "Lantern-hbqzkcwyodtn",
         "Size: 9.4 GB",
     ]);
+    // Each button names its folder.
+    app.expect_spoken(&["Measure Trash"]);
     app.click("select-xcode-derived-data");
     app.expect_spoken(&["4 items selected"]);
     app.click("move-to-trash");

@@ -310,7 +310,11 @@ impl DiskPage {
                     .child(location.title),
             )
             .child(values);
-        let label = format!("{}, {}", location.title, format_size(report.usage.size));
+        let label = match has_items {
+            true => format!("{}, {}", location.title, format_size(report.usage.size)),
+            // The row shows no size.
+            false => location.title.to_owned(),
+        };
         let row = h_flex()
             .h_9()
             .gap_1()
@@ -621,6 +625,7 @@ impl DiskPage {
                         .outline()
                         .small()
                         .label("Measure")
+                        .accessibility_label(format!("Measure {}", location.title))
                         .disabled(is_scanning)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.model

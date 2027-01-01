@@ -220,14 +220,15 @@ impl DiskPage {
         let disk = self.model.read(cx).disk();
         let height = f32::from(window.viewport_size().height) - SURROUNDINGS;
         let total = disk.total();
-        let count = disk.reports().len();
+        let motions = &self.layers.motions;
+        let count = motions.values().filter(|it| it.to.height > 0.).count();
         let layers: Vec<AnyElement> = disk
             .reports()
             .iter()
             .enumerate()
             .rev()
             .filter_map(|(index, report)| {
-                let motion = *self.layers.motions.get(report.location.id)?;
+                let motion = *motions.get(report.location.id)?;
                 let paint = Paint {
                     seed: seed(report.location.id),
                     stone: stone(index, cx),
@@ -298,11 +299,14 @@ fn render_layer(
         .child(div().truncate().child(size));
     div()
         .id(id)
-        .role(Role::Button)
-        .aria_label(text.clone())
         .relative()
         .w_full()
-        .when(motion.to.height > 0., |this| this.min_h(px(MIN_HEIGHT)))
+        // A folder without content has no layer.
+        .when(motion.to.height > 0., |this| {
+            this.role(Role::Button)
+                .aria_label(text.clone())
+                .min_h(px(MIN_HEIGHT))
+        })
         .child(
             canvas(
                 |_, _, _| {},

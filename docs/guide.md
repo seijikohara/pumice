@@ -564,6 +564,7 @@ To give the permission:
 | The history, and the earlier values of the hidden settings | `~/Library/Application Support/Pumice/history.json` |
 | A damaged history that Pumice replaced with an empty history | `history-damaged-….json` in the same folder |
 | The settings, the folders of the Cargo search, and the position of the window | `~/Library/Preferences/io.github.seijikohara.pumice.plist` |
+| The process ID of the running app. Pumice locks the file, and therefore runs only once. | `io.github.seijikohara.pumice.lock` in the temporary folder of your account (`$TMPDIR`) |
 
 - **Content of an entry:** An entry of the history contains the time, the commands, and up to 16 KB of output. The entry also contains the paths of moved files and the values of a setting.
 - **Names in the output:** The output can contain names of files and disks.
