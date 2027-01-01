@@ -14,7 +14,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use pumice_core::{Afterwards, Impact, Level, Remedy, Symptom, Task};
 use pumice_macos::{AppReport, DamagedPreferences};
@@ -28,7 +28,8 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            administrator_note, alert, badge, caption, code, commands, facts, paragraph, sources,
+            administrator_note, alert, badge, caption, code_lines, commands, facts, paragraph,
+            sources,
         },
     },
 };
@@ -70,15 +71,26 @@ impl SymptomsPage {
             let content = self.render_remedy(remedy, next, index, cx);
             let is_open = self.open == Some(index);
             let title = self.render_title(index, remedy, is_open, cx);
+            let (name, impact) = describe(remedy);
+            let mut label = format!("Step {}: {name}", index + 1);
+            if self.shows_impacts() {
+                label = format!("{label}, {}", impact_label(impact));
+            }
             steps.item(|item| {
                 item.open(is_open)
                     .title(title)
-                    .accessibility_label(format!("Step {}: {}", index + 1, describe(remedy).0))
+                    .accessibility_label(label)
                     .text_size(BODY)
                     .content_style(StyleRefinement::default().pl(px(STEP_INDENT)).pb_4())
                     .child(content)
             })
         })
+    }
+
+    /// Returns whether the titles of the steps have space for the effects. The
+    /// explanation of a step names the effect, too.
+    fn shows_impacts(&self) -> bool {
+        !self.is_narrow
     }
 
     /// Shows the number of a step, its name, and its effect.
@@ -119,8 +131,7 @@ impl SymptomsPage {
             .gap_2()
             .child(number)
             .child(div().flex_1().min_w_0().font_semibold().child(title))
-            // The explanation of the step names the effect, too.
-            .when(!self.is_narrow, |this| {
+            .when(self.shows_impacts(), |this| {
                 this.child(badge(impact_label(impact), variant))
             })
     }
@@ -255,11 +266,11 @@ impl SymptomsPage {
                         .gap_2()
                         .text_size(BODY)
                         .child(Spinner::new().xsmall())
-                        .child(if state == Some(RunState::Stopping) {
+                        .child(text!(if state == Some(RunState::Stopping) {
                             "Stopping…"
                         } else {
                             "Running…"
-                        }),
+                        })),
                 )
             })
             .when(task.needs_administrator && !is_running, |this| {
@@ -290,7 +301,7 @@ impl SymptomsPage {
             .border_1()
             .border_color(theme.border)
             .text_size(CAPTION)
-            .children(lines.iter().map(|line| code(line.clone(), cx).min_h_4()))
+            .children(code_lines(lines.iter().cloned(), cx).map(|line| line.min_h_4()))
     }
 
     /// Asks whether a task solved the problem.
@@ -341,12 +352,12 @@ impl SymptomsPage {
                             .small()
                             .text_color(level_color(Level::Good, cx)),
                     )
-                    .child("Solved. The history contains the task."),
-                Some(Answer::NoOtherStep) => row.child(
-                    "Pumice has no other step for this symptom. The text at the top names other causes to check.",
-                ),
+                    .child(text!("Solved. The history contains the task.")),
+                Some(Answer::NoOtherStep) => row.child(text!(
+                    "Pumice has no other step for this symptom. The text at the top names other causes to check."
+                )),
                 None => row
-                    .child(div().font_semibold().child("Did this solve the problem?"))
+                    .child(div().font_semibold().child(text!("Did this solve the problem?")))
                     .child(answer("solved", "Yes", Answer::Solved, cx))
                     .child(if has_next {
                         next
@@ -479,6 +490,7 @@ impl SymptomsPage {
                     );
             }));
         h_flex()
+            .id(("damaged-file", index))
             .gap_4()
             .py_3()
             .border_t_1()
@@ -493,7 +505,7 @@ impl SymptomsPage {
                             .text_size(BODY)
                             .font_medium()
                             .truncate()
-                            .child(format::name(file.item.path())),
+                            .child(text!(format::name(file.item.path()))),
                     )
                     .child(caption(file.reason.clone(), cx)),
             )

@@ -1,8 +1,8 @@
 //! The list of the measured locations and their items.
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _,
+    AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -12,7 +12,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use pumice_core::{Access, Group, Level, Location, Recovery, Removal, format_size};
 use pumice_macos::{Item, LocationReport, LocationState, Usage};
@@ -26,8 +26,8 @@ use crate::{
     ui::{
         dialogs::Confirmation,
         elements::{
-            alert, banner, caption, code, commands, disclosure, heading, icon_button, paragraph,
-            scroll_area,
+            Described as _, alert, banner, caption, code_lines, commands, disclosure, heading,
+            icon_button, paragraph, scroll_area,
         },
     },
 };
@@ -43,6 +43,10 @@ const RECOVERY_WIDTH: f32 = 112.;
 const COUNT_WIDTH: f32 = 56.;
 const USED_WIDTH: f32 = 96.;
 const SIZE_WIDTH: f32 = 80.;
+/// The names of the columns. VoiceOver also reads the names before the values.
+const COUNT: &str = "Items";
+const USED: &str = "Last used";
+const SIZE: &str = "Size";
 /// The space before the names of the items.
 const ITEM_INDENT: f32 = 26.;
 
@@ -60,13 +64,13 @@ fn is_visible(report: &LocationReport) -> bool {
 fn columns(
     is_narrow: bool,
     recovery: impl IntoElement,
-    count: impl Into<SharedString>,
-    used: impl Into<SharedString>,
-    size: impl Into<SharedString>,
+    count: impl IntoElement,
+    used: impl IntoElement,
+    size: impl IntoElement,
 ) -> Div {
-    let column = |width: f32, text: SharedString| {
+    let column = |width: f32, value: AnyElement| {
         let column = div().flex_none().w(text_width(width));
-        column.text_right().child(text)
+        column.text_right().child(value)
     };
     let recovery = div()
         .flex_none()
@@ -76,9 +80,24 @@ fn columns(
         .flex_none()
         .gap_4()
         .children((!is_narrow).then_some(recovery))
-        .child(column(COUNT_WIDTH, count.into()))
-        .children((!is_narrow).then(|| column(USED_WIDTH, used.into())))
-        .child(column(SIZE_WIDTH, size.into()))
+        .child(column(COUNT_WIDTH, count.into_any_element()))
+        .children((!is_narrow).then(|| column(USED_WIDTH, used.into_any_element())))
+        .child(column(SIZE_WIDTH, size.into_any_element()))
+}
+
+/// Returns a value with the name of its column, or nothing for an empty value.
+fn named(column: &str, value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| format!("{column}: {value}"))
+}
+
+/// Shows a value that VoiceOver reads with the name of its column.
+fn cell(column: &'static str, value: String) -> Stateful<Div> {
+    div()
+        .id(column)
+        .when_some(named(column, &value), |this, text| {
+            this.role(Role::Label).aria_value(text)
+        })
+        .child(value)
 }
 
 fn last_used(usage: &Usage) -> String {
@@ -108,7 +127,7 @@ impl DiskPage {
         rows.extend(self.render_messages(cx));
         rows.push(render_header(self.is_narrow, cx).into_any_element());
         self.positions.clear();
-        for (group, title) in GROUPS {
+        for (index, (group, title)) in GROUPS.into_iter().enumerate() {
             let size = model.read(cx).disk().group_total(group);
             let mut group: Vec<&LocationReport> = reports
                 .iter()
@@ -120,6 +139,7 @@ impl DiskPage {
             }
             rows.push(
                 h_flex()
+                    .id(("group", index))
                     .pt_5()
                     .pb_1()
                     .child(heading(title).flex_1())
@@ -192,15 +212,20 @@ impl DiskPage {
             .items_start()
             .gap_3()
             .child(
-                v_flex().flex_1().min_w_0().gap_2().child(text).child(
-                    h_flex().pb_1().child(
-                        Button::new("open-trash")
-                            .outline()
-                            .small()
-                            .label("Open the Trash")
-                            .on_click(|_, _, cx| cx.open_with_system(&trash_folder())),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(text!(text))
+                    .child(
+                        h_flex().pb_1().child(
+                            Button::new("open-trash")
+                                .outline()
+                                .small()
+                                .label("Open the Trash")
+                                .on_click(|_, _, cx| cx.open_with_system(&trash_folder())),
+                        ),
                     ),
-                ),
             )
             .child(
                 icon_button("hide-message", IconName::X, "Hide the message").on_click(cx.listener(
@@ -232,20 +257,13 @@ impl DiskPage {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let has_items = report.state == LocationState::Complete;
-        let recovery = match (&report.state, location.recovery) {
-            (LocationState::Complete, Recovery::Automatic) => {
-                div().text_color(muted).child("Comes back")
-            }
-            (LocationState::Complete, Recovery::Partial) => div()
-                .text_color(level_color(Level::Attention, cx))
-                .child("Partly returns"),
-            (LocationState::Complete, Recovery::Never) => div()
-                .text_color(level_color(Level::Attention, cx))
-                .child("Never returns"),
-            (LocationState::Denied, _) => div()
-                .text_color(level_color(Level::Attention, cx))
-                .child("Not readable"),
-            _ => div().text_color(muted).child("Not measured"),
+        let attention = level_color(Level::Attention, cx);
+        let (recovery, color) = match (&report.state, location.recovery) {
+            (LocationState::Complete, Recovery::Automatic) => ("Comes back", muted),
+            (LocationState::Complete, Recovery::Partial) => ("Partly returns", attention),
+            (LocationState::Complete, Recovery::Never) => ("Never returns", attention),
+            (LocationState::Denied, _) => ("Not readable", attention),
+            _ => ("Not measured", muted),
         };
         let checkbox = (location.removal == Removal::Trash && has_items).then(|| {
             let items = report.items.clone();
@@ -261,17 +279,24 @@ impl DiskPage {
                     });
                 }))
         });
-        let values = if has_items {
-            columns(
-                self.is_narrow,
-                recovery,
+        let (count, used, size) = if has_items {
+            (
                 format::digits(report.items.len()),
                 last_used(&report.usage),
                 format_size(report.usage.size),
             )
         } else {
-            columns(self.is_narrow, recovery, "", "", "")
+            Default::default()
         };
+        let count_text = named(COUNT, &count);
+        let description: Vec<String> = if self.is_narrow {
+            count_text.into_iter().collect()
+        } else {
+            let texts = [Some(recovery.to_owned()), count_text, named(USED, &used)];
+            texts.into_iter().flatten().collect()
+        };
+        let recovery = div().text_color(color).child(recovery);
+        let values = columns(self.is_narrow, recovery, count, used, size);
         let title = h_flex()
             .flex_1()
             .min_w_0()
@@ -304,6 +329,9 @@ impl DiskPage {
                 .min_w_0()
                 .min_h_8()
                 .pr_0()
+                .when(!description.is_empty(), |this| {
+                    this.accessibility_description(description.join(", "))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.open.remove(id) {
                         this.open.insert(id);
@@ -339,6 +367,7 @@ impl DiskPage {
             LocationState::Complete | LocationState::Missing => location.effect.to_owned(),
         };
         let content = v_flex()
+            .id((ElementId::from(location.id), "details"))
             .pl(px(24. + ITEM_INDENT))
             .pb_4()
             .gap_3()
@@ -420,12 +449,10 @@ impl DiskPage {
             .child(commands("copy-clean", &[command], cx))
             .child(h_flex().gap_3().child(button).children(stop))
             .children((!lines.is_empty()).then(|| {
-                v_flex().text_size(CAPTION).children(
-                    lines
-                        .iter()
-                        .rev()
-                        .map(|line| code(line.clone(), cx).truncate()),
-                )
+                let lines = code_lines(lines.iter().rev().cloned(), cx);
+                v_flex()
+                    .text_size(CAPTION)
+                    .children(lines.map(|line| line.truncate()))
             }))
             .children(failure.map(|failure| {
                 alert(
@@ -529,6 +556,12 @@ impl DiskPage {
             .flex_none()
             .on_click(move |_, _, cx| cx.reveal_path(&file))
         });
+        // Most items have several files. One file is not interesting.
+        let files = if usage.files > 1 {
+            format::digits(usage.files as usize)
+        } else {
+            String::new()
+        };
         let muted = cx.theme().muted_foreground;
         h_flex()
             .id((SharedString::from(item.location().id), index))
@@ -541,7 +574,7 @@ impl DiskPage {
                     .flex_1()
                     .min_w_0()
                     .gap_2()
-                    .child(div().flex_none().max_w_3_5().truncate().child(name))
+                    .child(div().flex_none().max_w_3_5().truncate().child(text!(name)))
                     .children(place.map(|place| caption(place, cx).min_w_0().truncate()))
                     .children(reveal),
             )
@@ -549,14 +582,9 @@ impl DiskPage {
                 columns(
                     self.is_narrow,
                     div(),
-                    // Most items have several files. One file is not interesting.
-                    if usage.files > 1 {
-                        format::digits(usage.files as usize)
-                    } else {
-                        String::new()
-                    },
-                    last_used(&usage),
-                    format_size(usage.size),
+                    cell(COUNT, files),
+                    cell(USED, last_used(&usage)),
+                    cell(SIZE, format_size(usage.size)),
                 )
                 .text_color(muted),
             )
@@ -573,6 +601,7 @@ impl DiskPage {
         let (muted, border) = (theme.muted_foreground, theme.border);
         let row = |location: &'static Location| {
             h_flex()
+                .id((ElementId::from(location.id), "row"))
                 .h_9()
                 .gap_2()
                 .border_t_1()
@@ -584,7 +613,7 @@ impl DiskPage {
                         .w_6()
                         .child(Icon::new(IconName::Lock).xsmall().text_color(muted)),
                 )
-                .child(div().child(location.title))
+                .child(div().child(text!(location.title)))
                 .child(caption(format!("~/{}", location.path), cx).truncate())
                 .child(div().flex_1())
                 .child(
@@ -609,6 +638,7 @@ impl DiskPage {
                 let is_closed = access == Access::FullDisk;
                 (!rows.is_empty()).then(|| {
                     v_flex()
+                        .id(text)
                         .pt_2()
                         .child(caption(text, cx).pb_2())
                         .children(rows)
@@ -645,12 +675,12 @@ fn render_header(is_narrow: bool, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(div().flex_1().child("Folder"))
+        .child(div().flex_1().child(text!("Folder")))
         .child(columns(
             is_narrow,
-            "After a removal",
-            "Items",
-            "Last used",
-            "Size",
+            text!("After a removal"),
+            text!(COUNT),
+            text!(USED),
+            text!(SIZE),
         ))
 }

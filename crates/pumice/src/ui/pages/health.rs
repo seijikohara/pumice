@@ -12,7 +12,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use pumice_core::{Check, Level, Subject};
 
@@ -128,6 +128,7 @@ impl HealthPage {
         let theme = cx.theme();
         let color = level_color(check.level, cx);
         h_flex()
+            .id(check.title)
             .items_start()
             .gap_3()
             .py_4()
@@ -148,12 +149,16 @@ impl HealthPage {
                     .child(
                         h_flex()
                             .gap_3()
-                            .child(div().font_semibold().child(check.title))
-                            .child(div().text_color(color).child(level_name(check.level)))
+                            .child(div().font_semibold().child(text!(check.title)))
+                            .child(
+                                div()
+                                    .text_color(color)
+                                    .child(text!(level_name(check.level))),
+                            )
                             .child(div().flex_1())
                             // The level already says that the value is missing.
                             .when(check.value != level_name(check.level), |this| {
-                                this.child(div().font_semibold().child(check.value.clone()))
+                                this.child(div().font_semibold().child(text!(check.value.clone())))
                             }),
                     )
                     .child(paragraph(check.reason.clone()))
@@ -261,6 +266,7 @@ impl HealthPage {
                                 div()
                                     .id("health-title")
                                     .role(gpui_kit::Role::Heading)
+                                    .aria_label(title.clone())
                                     .text_size(TITLE)
                                     .font_semibold()
                                     .child(title),
@@ -290,7 +296,7 @@ impl HealthPage {
         let value = |value: SharedString, detail: Option<SharedString>| {
             v_flex()
                 .gap_0p5()
-                .child(div().font_medium().child(value))
+                .child(div().font_medium().child(text!(value)))
                 .children(detail.map(|detail| caption(detail, cx)))
                 .into_any_element()
         };

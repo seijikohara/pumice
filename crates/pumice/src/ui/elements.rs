@@ -1,9 +1,11 @@
 //! Small elements that several parts of the window share.
 
+use std::panic::Location;
+
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement, Interactivity, IntoElement,
+    ParentElement as _, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
+    Styled as _, Text, Window,
     base::Link,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
@@ -13,17 +15,18 @@ use gpui_kit::{
         description_list::DescriptionList,
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
-        notification::{Notification, NotificationType},
+        notification::NotificationType,
         scroll::Scrollbar,
         spinner::Spinner,
         tag::{Tag, TagVariant},
         v_flex,
     },
-    div, relative, transparent_black,
+    div, relative, text, transparent_black,
 };
 
 use pumice_core::{Level, Source};
 
+use super::notices::notice;
 use crate::{
     assets::IconName,
     theme::{BODY, CAPTION, TITLE, text_width},
@@ -36,19 +39,77 @@ const READING_WIDTH: f32 = 600.;
 /// The width of the names, with the space before the explanations.
 const FACT_NAME_WIDTH: f32 = 100.;
 
-/// Shows text in the font for code.
-pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .font_family(cx.theme().mono_font_family.clone())
-        .child(text.into())
+/// Gives a button a description for VoiceOver.
+pub trait Described {
+    /// Sets the text that VoiceOver reads after the name.
+    fn accessibility_description(self, description: impl Into<SharedString>) -> Self;
+}
+
+impl Described for Button {
+    fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        // The button of the library has no such method. Its tooltip also sets the
+        // description, but the tooltip is visible.
+        struct Node<'a>(&'a mut Button);
+
+        impl InteractiveElement for Node<'_> {
+            fn interactivity(&mut self) -> &mut Interactivity {
+                self.0.interactivity()
+            }
+        }
+
+        impl StatefulInteractiveElement for Node<'_> {}
+
+        Node(&mut self).aria_description(description);
+        self
+    }
+}
+
+/// Returns a text that VoiceOver reads.
+///
+/// The place of the call identifies the text. A call that runs several times needs a
+/// parent with a different ID each time.
+#[track_caller]
+fn readable(text: impl Into<SharedString>) -> Text {
+    Text::new(ElementId::CodeLocation(*Location::caller()), text.into())
+}
+
+/// Shows lines in the font for code. VoiceOver reads each line separately.
+pub fn code_lines(
+    lines: impl IntoIterator<Item = impl Into<SharedString>>,
+    cx: &App,
+) -> impl Iterator<Item = Div> {
+    let font = cx.theme().mono_font_family.clone();
+    lines.into_iter().enumerate().map(move |(index, line)| {
+        let line = line.into();
+        let line = if line.trim().is_empty() {
+            Text::new_inaccessible(line)
+        } else {
+            text!(id = ("line", index), line)
+        };
+        div().font_family(font.clone()).child(line)
+    })
 }
 
 /// Shows secondary information.
+///
+/// A call that runs several times needs a parent with a different ID each time.
+#[track_caller]
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption_style(cx).child(readable(text))
+}
+
+/// Creates a [`caption`] inside a button or a row of a list.
+///
+/// VoiceOver reads only the name and the description of such an element. The caller
+/// adds the text to one of them.
+pub fn button_note(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption_style(cx).child(text.into())
+}
+
+fn caption_style(cx: &App) -> Div {
     div()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
 }
 
 /// Shows an icon in the color of secondary information.
@@ -58,7 +119,11 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// Shows a short state, such as "Only reads". A long text ends with an ellipsis.
+/// Shows a short state inside a button, such as "Only reads". A long text ends with an
+/// ellipsis.
+///
+/// VoiceOver reads only the name and the description of a button. The caller adds the
+/// text to one of them.
 pub fn badge(text: impl Into<SharedString>, variant: TagVariant) -> Tag {
     Tag::new()
         .with_variant(variant)
@@ -83,17 +148,21 @@ pub fn empty(
                     .with_variant(EmptyMediaVariant::Icon)
                     .child(Icon::new(icon)),
             )
-            .title(EmptyTitle::new().text_size(TITLE).child(title.into()))
+            .title(EmptyTitle::new().text_size(TITLE).child(text!(title)))
             .description(empty_description(explanation)),
     )
 }
 
 /// Returns the explanation of an area without content.
+#[track_caller]
 pub fn empty_description(text: impl Into<SharedString>) -> EmptyDescription {
-    EmptyDescription::new().text_size(BODY).child(text.into())
+    EmptyDescription::new()
+        .text_size(BODY)
+        .child(readable(text))
 }
 
 /// Shows that a page reads its content. The component `Spinner` has no text.
+#[track_caller]
 pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
     h_flex()
         .size_full()
@@ -103,7 +172,7 @@ pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(BODY)
         .text_color(cx.theme().muted_foreground)
         .child(Spinner::new().small())
-        .child(text.into())
+        .child(readable(text))
 }
 
 /// Shows the title of a part of a page.
@@ -112,22 +181,27 @@ pub fn heading(title: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(title.clone())
         .role(Role::Heading)
+        .aria_label(title.clone())
         .text_size(BODY)
         .font_semibold()
         .child(title)
 }
 
 /// Shows a text that a user reads as a whole.
+///
+/// A call that runs several times needs a parent with a different ID each time.
+#[track_caller]
 pub fn paragraph(text: impl Into<SharedString>) -> Div {
     div()
         .max_w(text_width(READING_WIDTH))
         .text_size(BODY)
         .line_height(relative(1.5))
-        .child(text.into())
+        .child(readable(text))
 }
 
 /// Returns the button that opens and closes the content of a `Collapsible`. The
-/// button shows `content`. The caller adds the click handler.
+/// button shows `content`. VoiceOver reads `label` instead of the content. The caller
+/// adds the click handler.
 ///
 /// An `Accordion` cannot replace a row with a second control, because its whole
 /// header is one button.
@@ -163,12 +237,18 @@ pub fn disclosure(
 }
 
 /// Shows names with their explanations in two columns.
+///
+/// Two lists on a page need parents with different IDs.
 pub fn facts(facts: impl IntoIterator<Item = (&'static str, SharedString)>) -> impl IntoElement {
     let text_style = |element: Div| element.text_size(BODY).line_height(relative(1.5));
-    facts.into_iter().fold(fact_list(), |list, (name, text)| {
-        let text = div().max_w(text_width(READING_WIDTH)).child(text);
+    let facts = facts.into_iter().enumerate();
+    facts.fold(fact_list(), |list, (index, (name, text))| {
+        let name = div().child(text!(id = ("name", index), name));
+        let text = div()
+            .max_w(text_width(READING_WIDTH))
+            .child(text!(id = ("text", index), text));
         list.item(
-            text_style(div()).child(name).into_any_element(),
+            text_style(name).into_any_element(),
             text_style(text).into_any_element(),
             1,
         )
@@ -192,9 +272,14 @@ pub fn properties(
         .large()
         .columns(1)
         .bordered(false);
-    properties.into_iter().fold(list, |list, (name, value)| {
-        let name = div().pb_0p5().text_size(CAPTION).child(name);
+    let properties = properties.into_iter().enumerate();
+    properties.fold(list, |list, (index, (name, value))| {
+        let name = div()
+            .pb_0p5()
+            .text_size(CAPTION)
+            .child(text!(id = ("name", index), name));
         let value = div()
+            .id(("value", index))
             .pb_2()
             .text_size(BODY)
             .line_height(relative(1.45))
@@ -234,11 +319,15 @@ pub fn sources(sources: &'static [Source], cx: &App) -> impl IntoElement {
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
         .items_start()
-        .children(sources.iter().map(|source| match source.url {
-            Some(url) => link(url, source.title, cx).into_any_element(),
-            None => div().child(source.title).into_any_element(),
+        .children(sources.iter().enumerate().map(|(index, source)| {
+            match source.url {
+                Some(url) => link(url, source.title, cx).into_any_element(),
+                None => div()
+                    .child(text!(id = ("source", index), source.title))
+                    .into_any_element(),
+            }
         }));
-    let name = div().text_size(CAPTION).child("Sources");
+    let name = div().text_size(CAPTION).child(text!("Sources"));
     fact_list().item(name.into_any_element(), links.into_any_element(), 1)
 }
 
@@ -267,7 +356,7 @@ pub fn commands(id: impl Into<ElementId>, lines: &[String], cx: &App) -> impl In
                 .py_1()
                 .text_size(CAPTION)
                 .line_height(relative(1.5))
-                .children(lines.iter().map(|line| code(line.clone(), cx))),
+                .children(code_lines(lines.iter().cloned(), cx)),
         )
         .child(
             Clipboard::new(id)
@@ -380,10 +469,9 @@ pub fn icon_button(
 fn confirm_copy(window: &mut Window, cx: &mut App) {
     struct Copied;
     window.push_notification(
-        Notification::new()
+        notice(None, "Copied the command")
             .id::<Copied>()
-            .with_type(NotificationType::Success)
-            .message("Copied the command"),
+            .with_type(NotificationType::Success),
         cx,
     );
 }

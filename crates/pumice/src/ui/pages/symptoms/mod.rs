@@ -356,7 +356,12 @@ impl SymptomsPage {
                     .into_any_element();
             }
             Row::Subheading(text) => {
-                return caption(text, cx).px_2().pt_2().pb_1().into_any_element();
+                return caption(text, cx)
+                    .id(("subheading", index))
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .into_any_element();
             }
             Row::Item(item) => item,
         };
@@ -450,6 +455,7 @@ impl SymptomsPage {
         let title = div()
             .id("symptom-title")
             .role(Role::Heading)
+            .aria_label(selection.title())
             .text_size(TITLE)
             .font_semibold()
             .line_height(relative(1.25))
@@ -463,18 +469,23 @@ impl SymptomsPage {
             Selection::Schedule => {
                 content
                     .child(paragraph(PERIODIC_EXPLANATION))
-                    .child(v_flex().gap_4().children(BACKGROUND_JOBS.iter().map(|job| {
+                    .child(
                         v_flex()
-                            .gap_2()
-                            .pt_4()
-                            .border_t_1()
-                            .border_color(cx.theme().border)
-                            .child(heading(job.name))
-                            .child(facts([
-                                ("Work", SharedString::from(job.purpose)),
-                                ("Schedule", job.schedule.into()),
-                            ]))
-                    })))
+                            .gap_4()
+                            .children(BACKGROUND_JOBS.iter().enumerate().map(|(index, job)| {
+                                v_flex()
+                                    .id(("job", index))
+                                    .gap_2()
+                                    .pt_4()
+                                    .border_t_1()
+                                    .border_color(cx.theme().border)
+                                    .child(heading(job.name))
+                                    .child(facts([
+                                        ("Work", SharedString::from(job.purpose)),
+                                        ("Schedule", job.schedule.into()),
+                                    ]))
+                            })),
+                    )
             }
         }
     }

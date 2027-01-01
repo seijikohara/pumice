@@ -9,7 +9,7 @@ use gpui_kit::{
     component::{ActiveTheme as _, StyledExt as _, tooltip::Tooltip, v_flex},
     div, ease_out_quint, fill, point,
     prelude::FluentBuilder as _,
-    px, relative, size,
+    px, relative, size, text,
 };
 use pumice_core::format_size;
 use pumice_macos::LocationReport;
@@ -250,7 +250,7 @@ impl DiskPage {
                         div()
                             .text_size(crate::theme::TITLE)
                             .font_semibold()
-                            .child(format_size(total)),
+                            .child(text!(format_size(total))),
                     )
                     .child(caption(self.measurement_state(cx), cx)),
             )
