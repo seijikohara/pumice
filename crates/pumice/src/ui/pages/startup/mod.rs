@@ -15,7 +15,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use pumice_core::{Level, StartupItem, StartupKind};
 use pumice_macos::StartupReport;
@@ -39,6 +39,9 @@ const SIGNER_WIDTH: f32 = 136.;
 const TRIGGER_WIDTH: f32 = 120.;
 const STATE_WIDTH: f32 = 80.;
 const SWITCH_WIDTH: f32 = 40.;
+/// The names of the columns. VoiceOver also reads the names before the values.
+const SIGNER: &str = "Signed by";
+const TRIGGER: &str = "Starts";
 
 /// Identifies an item after a new reading.
 type Key = (StartupKind, Option<PathBuf>, String);
@@ -205,8 +208,10 @@ impl StartupPage {
     }
 
     fn render_columns(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let column =
-            |name: &'static str, width: f32| caption(name, cx).flex_none().w(text_width(width));
+        let column = |name: &'static str, width: f32| {
+            let column = caption(name, cx).id(name);
+            column.flex_none().w(text_width(width))
+        };
         h_flex()
             .flex_none()
             .gap_3()
@@ -217,8 +222,8 @@ impl StartupPage {
             .child(caption("Name and program", cx).flex_1())
             // The details contain both values.
             .when(!self.is_narrow, |this| {
-                this.child(column("Signed by", SIGNER_WIDTH))
-                    .child(column("Starts", TRIGGER_WIDTH))
+                this.child(column(SIGNER, SIGNER_WIDTH))
+                    .child(column(TRIGGER, TRIGGER_WIDTH))
             })
             .child(column("State", STATE_WIDTH))
             .child(div().flex_none().w(text_width(SWITCH_WIDTH)))
@@ -235,12 +240,20 @@ impl StartupPage {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let key = key(item);
-        let second_line = match (&item.problem, &item.program) {
-            (Some(problem), _) => div()
-                .text_color(level_color(Level::Attention, cx))
-                .child(texts::short_problem(problem)),
-            (None, Some(program)) => div().text_color(muted).child(format::path(program)),
-            (None, None) => div().text_color(muted).child("No program"),
+        let program = match (&item.problem, &item.program) {
+            (Some(problem), _) => texts::short_problem(problem).into(),
+            (None, Some(program)) => format::path(program),
+            (None, None) => "No program".to_owned(),
+        };
+        let color = match &item.problem {
+            Some(_) => level_color(Level::Attention, cx),
+            None => muted,
+        };
+        let (signer, triggers) = (texts::signer(&item.signer), texts::triggers(item));
+        let description = if self.is_narrow {
+            program.clone()
+        } else {
+            format!("{program}, {SIGNER}: {signer}, {TRIGGER}: {triggers}")
         };
         let cell = |text: SharedString, width: f32| {
             div()
@@ -270,6 +283,7 @@ impl StartupPage {
             .id(("startup-item", index))
             .role(Role::ListItem)
             .aria_label(format!("{}, {}", item.title, texts::state(item)))
+            .aria_description(description)
             .aria_selected(is_selected)
             .gap_3()
             .px_2()
@@ -293,11 +307,17 @@ impl StartupPage {
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().font_medium().child(item.title.clone()))
-                    .child(second_line.truncate().text_size(CAPTION)),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(CAPTION)
+                            .text_color(color)
+                            .child(program),
+                    ),
             )
             .when(!self.is_narrow, |this| {
-                this.child(cell(texts::signer(&item.signer).into(), SIGNER_WIDTH))
-                    .child(cell(texts::triggers(item).into(), TRIGGER_WIDTH))
+                this.child(cell(signer.into(), SIGNER_WIDTH))
+                    .child(cell(triggers.into(), TRIGGER_WIDTH))
             })
             .child(cell(texts::state(item).into(), STATE_WIDTH))
             .child(
@@ -351,7 +371,7 @@ impl StartupPage {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child("macOS did not let Pumice read the login items."),
+                            .child(text!("macOS did not let Pumice read the login items.")),
                     )
                     .child(
                         Button::new("login-items-access")

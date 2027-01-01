@@ -6,7 +6,7 @@ use gpui_kit::{
         ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _, button::Button, h_flex,
         v_flex,
     },
-    div, px,
+    div, px, text,
 };
 
 use crate::{
@@ -37,10 +37,17 @@ pub fn open(window: &mut Window, cx: &mut App) {
                 .child(
                     v_flex()
                         .gap_0p5()
-                        .child(div().text_size(TITLE).font_semibold().child("Pumice"))
-                        .child(div().text_color(muted).child(version.clone())),
+                        .child(
+                            div()
+                                .text_size(TITLE)
+                                .font_semibold()
+                                .child(text!("Pumice")),
+                        )
+                        .child(div().text_color(muted).child(text!(version.clone()))),
                 )
-                .child("Maintenance for the Mac that explains each step before it runs.")
+                .child(text!(
+                    "Maintenance for the Mac that explains each step before it runs."
+                ))
                 .child(
                     h_flex().child(
                         Button::new("website")
@@ -55,7 +62,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
                     div()
                         .text_size(CAPTION)
                         .text_color(muted)
-                        .child(concat!("License: ", env!("CARGO_PKG_LICENSE"))),
+                        .child(text!(concat!("License: ", env!("CARGO_PKG_LICENSE")))),
                 ),
         )
     });

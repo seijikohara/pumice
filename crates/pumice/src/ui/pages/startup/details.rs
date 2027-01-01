@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{Sizable as _, StyledExt as _, button::Button, v_flex},
     div,
     prelude::FluentBuilder as _,
-    relative,
+    relative, text,
 };
 use pumice_core::{Level, StartupItem, StartupKind};
 
@@ -16,7 +16,7 @@ use crate::{
     format,
     theme::TITLE,
     ui::{
-        elements::{alert, caption, code, paragraph, properties},
+        elements::{alert, caption, code_lines, paragraph, properties},
         system::System,
     },
 };
@@ -27,7 +27,7 @@ impl StartupPage {
         item: &StartupItem,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let text = |text: String| div().child(text).into_any_element();
+        let text = |text: String| div().child(text!(text)).into_any_element();
         let mut facts = vec![
             ("State", text(texts::long_state(item))),
             ("Starts", text(texts::triggers(item))),
@@ -36,8 +36,7 @@ impl StartupPage {
             facts.push(("Program", text(format::path(program))));
         }
         if !item.arguments.is_empty() {
-            let arguments = item.arguments.iter();
-            let arguments = arguments.map(|argument| code(argument.clone(), cx));
+            let arguments = code_lines(item.arguments.iter().cloned(), cx);
             facts.push(("Arguments", v_flex().children(arguments).into_any_element()));
         }
         facts.push(("Signed by", text(format::signer(&item.signer))));
@@ -80,6 +79,7 @@ impl StartupPage {
                         div()
                             .id("startup-title")
                             .role(Role::Heading)
+                            .aria_label(item.title.clone())
                             .text_size(TITLE)
                             .font_semibold()
                             .line_height(relative(1.25))

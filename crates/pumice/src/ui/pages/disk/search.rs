@@ -14,6 +14,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
+    text,
 };
 use pumice_core::{CARGO_TARGETS, LARGE_FILES, Level, Location, format_size};
 use pumice_macos::FileQuery;
@@ -143,6 +144,7 @@ impl DiskPage {
             .map(|(index, folder)| {
                 let text = format::path(&folder);
                 h_flex()
+                    .id(("folder", index))
                     .h_7()
                     .gap_1()
                     .child(quiet_icon(IconName::FolderOpen, cx).xsmall())
@@ -310,7 +312,7 @@ fn row(
         .child(
             v_flex()
                 .gap_0p5()
-                .child(div().text_size(BODY).font_medium().child(title))
+                .child(div().text_size(BODY).font_medium().child(text!(title)))
                 .child(caption(explanation, cx)),
         )
         .children(message)

@@ -1,7 +1,8 @@
 //! One hidden setting: the explanation, the control, and the details.
 
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _,
+    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -14,7 +15,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, text,
 };
 use pumice_core::{Kind, Reload};
 use pumice_macos::SettingState;
@@ -53,7 +54,7 @@ impl SettingsPage {
                 .bg(cx.theme().primary)
         });
         let title = div().flex_1().min_w_0().font_medium().child(setting.title);
-        let title = disclosure(setting.key, is_open, setting.title, title, cx)
+        let title = disclosure(setting.key, is_open, setting.title, None, title, cx)
             .w_full()
             .ml_neg_1()
             .min_h_7()
@@ -64,7 +65,7 @@ impl SettingsPage {
             .text_size(BODY)
             .line_height(relative(1.45))
             .text_color(cx.theme().muted_foreground)
-            .child(setting.description);
+            .child(text!(setting.description));
         Collapsible::new()
             .open(is_open)
             .relative()
@@ -74,6 +75,7 @@ impl SettingsPage {
             .children(mark)
             .child(
                 h_flex()
+                    .id((ElementId::from(setting.key), "row"))
                     .items_start()
                     .gap_4()
                     .child(
@@ -192,8 +194,10 @@ impl SettingsPage {
         if model.needs_reload(setting.id) {
             return match setting.reload {
                 Reload::Nothing => None,
-                Reload::LogOut => Some(line.child("Log out to see the change")),
-                Reload::ReopenApps => Some(line.child("Open your apps again to see the change")),
+                Reload::LogOut => Some(line.child(text!("Log out to see the change"))),
+                Reload::ReopenApps => {
+                    Some(line.child(text!("Open your apps again to see the change")))
+                }
                 Reload::Task(id) => {
                     let task = id.task();
                     let job = Job::Task(id);
@@ -208,7 +212,7 @@ impl SettingsPage {
                             this.model.update(cx, |model, cx| model.start(job, cx));
                         }));
                     Some(
-                        line.child(format!("{} to see the change", task.title))
+                        line.child(text!(format!("{} to see the change", task.title)))
                             .child(button),
                     )
                 }
@@ -253,11 +257,13 @@ fn details(state: &SettingState, cx: &Context<SettingsPage>) -> impl IntoElement
                 values::stored(state, choice).as_ref(),
             )];
             let copy = SharedString::from(format!("copy-{}-{index}", setting.key));
-            let name = div().pt_1p5().text_size(BODY).child(choice.label);
+            let name = text!(id = ("choice", index), choice.label);
+            let name = div().pt_1p5().text_size(BODY).child(name);
             let command = commands(copy, &lines, cx);
             list.item(name.into_any_element(), command.into_any_element(), 1)
         });
     v_flex()
+        .id((ElementId::from(setting.key), "details"))
         .pl_5()
         .pt_3()
         .gap_3()
